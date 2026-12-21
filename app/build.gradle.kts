@@ -4,13 +4,13 @@ plugins {
 }
 
 android {
-    namespace = "com.vectra.copilot"
+    namespace = "com.vectra.app"
     compileSdk {
         version = release(37)
     }
 
     defaultConfig {
-        applicationId = "com.vectra.copilot"
+        applicationId = "com.vectra.app"
         minSdk = 28
         targetSdk = 37
         versionCode = 1
