@@ -128,6 +128,11 @@ class VoiceCommandRouterTest {
         )
         assertEquals(
             CopilotCommand.Navigate("cajero", "cajero automático"),
+            VoiceCommandParser.parse("necesito un cajero")
+        )
+        // Con "buscar" delante se ofrecen opciones en vez de ir directo al más cercano.
+        assertEquals(
+            CopilotCommand.SearchNearby("cajero", "cajeros", "atm", "cajero automático"),
             VoiceCommandParser.parse("buscar un cajero")
         )
         assertEquals(
