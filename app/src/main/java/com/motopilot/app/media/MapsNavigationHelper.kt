@@ -10,7 +10,7 @@ import com.motopilot.app.MapsLaunchActivity
 /**
  * Lanza navegación o búsqueda en Google Maps mediante los intents oficiales de Android.
  *
- * Límite del enfoque: MotoPilot solo puede INICIAR la navegación; Google Maps no expone a otras
+ * Límite del enfoque: Vectra Copilot solo puede INICIAR la navegación; Google Maps no expone a otras
  * apps su estado (ETA, próxima esquina, ruta elegida). Es "disparar y confiar": mandamos a Maps
  * al mejor resultado cercano y confirmamos por voz, sin poder leer qué eligió.
  *
@@ -85,7 +85,7 @@ class MapsNavigationHelper(context: Context) {
     }
 
     companion object {
-        private const val TAG = "MotoPilot.Maps"
+        private const val TAG = "Vectra.Maps"
         private const val MAPS_PACKAGE = "com.google.android.apps.maps"
         private const val PREFS_NAME = "motopilot_prefs"
         private const val PREF_HOME = "maps_home_address"

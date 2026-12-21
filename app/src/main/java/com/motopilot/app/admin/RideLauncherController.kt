@@ -13,12 +13,12 @@ import android.provider.Settings
 import android.util.Log
 import com.motopilot.app.HomeActivity
 
-/** App que aparece en la pantalla de inicio de MotoPilot. */
+/** App que aparece en la pantalla de inicio de Vectra Copilot. */
 data class DockApp(val label: String, val packageName: String, val installed: Boolean)
 
 /**
- * Convierte el equipo dedicado en un "tablero de moto": MotoPilot como pantalla de inicio
- * y las apps que no sirven para manejar, ocultas. Solo actúa si MotoPilot es dueño del dispositivo.
+ * Convierte el equipo dedicado en un "tablero de moto": Vectra Copilot como pantalla de inicio
+ * y las apps que no sirven para manejar, ocultas. Solo actúa si Vectra Copilot es dueño del dispositivo.
  * Todo es reversible con [restoreHiddenApps].
  */
 class RideLauncherController(context: Context) {
@@ -48,7 +48,7 @@ class RideLauncherController(context: Context) {
         false
     }
 
-    /** MotoPilot pasa a ser la pantalla de inicio del equipo. */
+    /** Vectra Copilot pasa a ser la pantalla de inicio del equipo. */
     fun setAsHome() {
         if (!isDeviceOwner()) return
         try {
@@ -58,7 +58,7 @@ class RideLauncherController(context: Context) {
             }
             dpm.addPersistentPreferredActivity(admin, filter, ComponentName(app, HomeActivity::class.java))
         } catch (e: Exception) {
-            Log.e(TAG, "No se pudo fijar MotoPilot como pantalla de inicio.", e)
+            Log.e(TAG, "No se pudo fijar Vectra Copilot como pantalla de inicio.", e)
         }
     }
 
@@ -172,7 +172,7 @@ class RideLauncherController(context: Context) {
     }
 
     companion object {
-        private const val TAG = "MotoPilot.RideLauncher"
+        private const val TAG = "Vectra.RideLauncher"
         private const val KEY_HIDDEN = "hidden_packages"
         private const val KEY_KIOSK = "kiosk_enabled"
         const val PKG_MAPS = "com.google.android.apps.maps"

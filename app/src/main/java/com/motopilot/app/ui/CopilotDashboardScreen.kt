@@ -53,7 +53,7 @@ import com.motopilot.app.audio.AudioHelperState
 import com.motopilot.app.audio.BluetoothAudioState
 import com.motopilot.app.service.WhatsAppListenerState
 import com.motopilot.app.service.WhatsAppMessage
-import com.motopilot.app.ui.theme.MotoPilotTheme
+import com.motopilot.app.ui.theme.VectraTheme
 import com.motopilot.app.util.CopilotPermissionsState
 import com.motopilot.app.voice.CommandExecutionFeedback
 import com.motopilot.app.voice.VoiceCommandState
@@ -1095,7 +1095,7 @@ private fun VoskModelStatusBlock(
 @Preview(showBackground = true)
 @Composable
 private fun CopilotDashboardPreview() {
-    MotoPilotTheme {
+    VectraTheme {
         CopilotDashboardScreen(
             permissionsState = CopilotPermissionsState(
                 postNotificationsGranted = true,

@@ -38,7 +38,7 @@ import com.motopilot.app.ui.BootSplashView
 import com.motopilot.app.ui.CopilotDashboardScreen
 import com.motopilot.app.ui.CopilotHomeScreen
 import com.motopilot.app.ui.MusicPlayerScreen
-import com.motopilot.app.ui.theme.MotoPilotTheme
+import com.motopilot.app.ui.theme.VectraTheme
 import com.motopilot.app.util.PermissionUtils
 import com.motopilot.app.voice.VoiceCommandHelper
 import com.motopilot.app.voice.VoiceCommandRouter
@@ -90,7 +90,7 @@ class MainActivity : ComponentActivity() {
         fun reveal() {
             if (revealed) return
             revealed = true
-            Log.i("MotoPilot.Boot", "La app se hace visible.")
+            Log.i("Vectra.Boot", "La app se hace visible.")
             decor.animate().alpha(1f).setDuration(320L).withEndAction { leaveTranslucent() }.start()
         }
         val reply = object : android.os.ResultReceiver(android.os.Handler(mainLooper)) {
@@ -98,7 +98,7 @@ class MainActivity : ComponentActivity() {
         }
         decor.post {
             decor.postOnAnimation {
-                Log.i("MotoPilot.Boot", "Primer cuadro dibujado; aviso a la pantalla de arranque.")
+                Log.i("Vectra.Boot", "Primer cuadro dibujado; aviso a la pantalla de arranque.")
                 try {
                     link.send(0, Bundle().apply { putParcelable(BootSplashView.KEY_REPLY, reply) })
                 } catch (_: Exception) {
@@ -121,7 +121,7 @@ class MainActivity : ComponentActivity() {
 
     private var rehideBarsInstalled = false
 
-    /** En modo tablero MotoPilot ocupa toda la pantalla: sin barra de estado ni botones de Android. */
+    /** En modo tablero Vectra Copilot ocupa toda la pantalla: sin barra de estado ni botones de Android. */
     private fun applyImmersive() {
         val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
         val kiosk = ::rideLauncher.isInitialized && rideLauncher.isDeviceOwner() && rideLauncher.isKioskEnabled()
@@ -159,7 +159,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val startedAt = android.os.SystemClock.elapsedRealtime()
         fun mark(step: String) =
-            Log.i("MotoPilot.Startup", "$step a los ${android.os.SystemClock.elapsedRealtime() - startedAt} ms")
+            Log.i("Vectra.Startup", "$step a los ${android.os.SystemClock.elapsedRealtime() - startedAt} ms")
         val appPrefs = applicationContext.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         useFastVoskOnIntercomFlag = appPrefs.getBoolean(PREF_FAST_VOSK_SCO, true)
 
@@ -174,7 +174,7 @@ class MainActivity : ComponentActivity() {
         bluetoothAudioHelper = BluetoothAudioHelper(applicationContext)
         musicControllerHelper = MusicControllerHelper(applicationContext)
         mapsNavigationHelper = MapsNavigationHelper(applicationContext)
-        // Equipo dedicado: MotoPilot es la pantalla de inicio, se ocultan las apps que sobran
+        // Equipo dedicado: Vectra Copilot es la pantalla de inicio, se ocultan las apps que sobran
         // y el servicio arranca solo.
         if (rideLauncher.isDeviceOwner()) {
             MountLockController(applicationContext).ensureFreeWhenDisabled()
@@ -186,7 +186,7 @@ class MainActivity : ComponentActivity() {
             try {
                 CopilotService.start(applicationContext)
             } catch (e: Exception) {
-                Log.w("MotoPilot.Main", "No se pudo iniciar el servicio automáticamente.", e)
+                Log.w("Vectra.Main", "No se pudo iniciar el servicio automáticamente.", e)
             }
         }
         mark("ayudantes de audio y equipo listos")
@@ -284,7 +284,7 @@ class MainActivity : ComponentActivity() {
                 android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
         setContent {
-            MotoPilotTheme {
+            VectraTheme {
                 var currentScreen by remember { mutableStateOf(CopilotScreen.Home) }
                 var isActivityResumed by remember { mutableStateOf(false) }
                 var useFastVoskOnIntercom by remember {
@@ -302,7 +302,7 @@ class MainActivity : ComponentActivity() {
                 var mountLockStatus by remember { mutableStateOf(mountLock.status()) }
                 var kioskEnabled by remember { mutableStateOf(rideLauncher.isDeviceOwner() && rideLauncher.isKioskEnabled()) }
 
-                // En modo tablero, "atrás" en la pantalla principal no cierra MotoPilot.
+                // En modo tablero, "atrás" en la pantalla principal no cierra Vectra Copilot.
                 BackHandler(enabled = currentScreen == CopilotScreen.Home && kioskEnabled) {}
                 BackHandler(enabled = currentScreen != CopilotScreen.Home) {
                     currentScreen = CopilotScreen.Home
@@ -837,7 +837,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        private const val TAG = "MotoPilot.Main"
+        private const val TAG = "Vectra.Main"
         private const val PREFS_NAME = "motopilot_prefs"
         private const val PREF_FAST_VOSK_SCO = "fast_vosk_sco_enabled"
     }

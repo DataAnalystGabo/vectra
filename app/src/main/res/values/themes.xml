@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.MotoPilot" parent="android:Theme.Material.Light.NoActionBar">
+    <style name="Theme.Vectra" parent="android:Theme.Material.Light.NoActionBar">
         <!-- Sin ventana previa: la pantalla de arranque queda visible hasta que la app dibuja. -->
         <item name="android:windowDisablePreview">true</item>
         <!-- Translúcida al nacer: Android no le pone pantalla de apertura propia y la de arranque
@@ -14,7 +14,7 @@
 
     <!-- Pantalla de arranque: sin ventana previa de Android, para que entre el logo fijo del
          encendido y nuestro primer cuadro no se cuele un cuadro negro. -->
-    <style name="Theme.MotoPilot.Boot" parent="android:Theme.Black.NoTitleBar.Fullscreen">
+    <style name="Theme.Vectra.Boot" parent="android:Theme.Black.NoTitleBar.Fullscreen">
         <item name="android:windowDisablePreview">true</item>
         <item name="android:windowBackground">@android:color/black</item>
     </style>

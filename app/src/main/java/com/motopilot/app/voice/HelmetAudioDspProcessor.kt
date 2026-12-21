@@ -134,7 +134,7 @@ class HelmetAudioDspProcessor(
     }
 
     companion object {
-        private const val TAG = "MotoPilot.HelmetDsp"
+        private const val TAG = "Vectra.HelmetDsp"
 
         // Coeficientes Butterworth 2.º orden High-Pass fc = 150 Hz, fs = 16000 Hz
         private const val HPF_B0 = 0.9592031f

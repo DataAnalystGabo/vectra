@@ -76,7 +76,7 @@ class VoskWakeWordEngine(
     private val audioManager = appContext.getSystemService(AudioManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val controlExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "MotoPilot-VoskControl").apply { isDaemon = true }
+        Thread(runnable, "Vectra-VoskControl").apply { isDaemon = true }
     }
 
     private val captureRunning = AtomicBoolean(false)
@@ -237,7 +237,7 @@ class VoskWakeWordEngine(
                     audioGate = audioGate,
                     onRealAudioStarted = onRealAudioStarted
                 )
-            }, "MotoPilot-VoskScoAudio").apply {
+            }, "Vectra-VoskScoAudio").apply {
                 isDaemon = true
                 priority = Thread.NORM_PRIORITY + 1
             }
@@ -491,7 +491,7 @@ class VoskWakeWordEngine(
         captureRunning.set(true)
         val worker = Thread({
             runRecognitionLoop(voskModel, recorder, inputMode)
-        }, "MotoPilot-VoskAudio-$inputMode").apply {
+        }, "Vectra-VoskAudio-$inputMode").apply {
             isDaemon = true
             priority = Thread.NORM_PRIORITY + 1
         }
@@ -818,7 +818,7 @@ class VoskWakeWordEngine(
 
     /**
      * Modo de prueba de la captura del casco, elegido por adb sin reinstalar:
-     * `setprop log.tag.MotoPilotCapTest DEBUG` = 1, `VERBOSE` = 2, cualquier otro valor = 0.
+     * `setprop log.tag.VectraCapTest DEBUG` = 1, `VERBOSE` = 2, cualquier otro valor = 0.
      */
     private fun runSingleScoCommandLoop(
         voskModel: Model,
@@ -1207,7 +1207,7 @@ class VoskWakeWordEngine(
     }
 
     companion object {
-        private const val TAG = "MotoPilot.VoskWake"
+        private const val TAG = "Vectra.VoskWake"
         private const val SAMPLE_RATE_HZ = 16_000
         // 640 muestras @ 16 kHz = 40 ms por bloque
         private const val READ_CHUNK_SHORTS = 640

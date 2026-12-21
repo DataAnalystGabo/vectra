@@ -81,7 +81,7 @@ import com.motopilot.app.R
 import com.motopilot.app.admin.DockApp
 import com.motopilot.app.audio.AudioHelperState
 import com.motopilot.app.audio.BluetoothAudioState
-import com.motopilot.app.ui.theme.MotoPilotTheme
+import com.motopilot.app.ui.theme.VectraTheme
 import com.motopilot.app.voice.VoiceCommandState
 import com.motopilot.app.voice.VoiceRecognitionStatus
 import com.motopilot.app.voice.VoskEngineState
@@ -1088,10 +1088,10 @@ private fun StatusCluster(
     }
 }
 
-@Preview(name = "MotoPilot Reposo + Música", showSystemUi = true)
+@Preview(name = "Vectra Copilot Reposo + Música", showSystemUi = true)
 @Composable
 private fun CopilotHomeIdlePreview() {
-    MotoPilotTheme {
+    VectraTheme {
         CopilotHomeScreen(
             voiceState = VoiceCommandState(),
             audioState = AudioHelperState(isReady = true),
@@ -1108,10 +1108,10 @@ private fun CopilotHomeIdlePreview() {
     }
 }
 
-@Preview(name = "MotoPilot Escuchando", showSystemUi = true)
+@Preview(name = "Vectra Copilot Escuchando", showSystemUi = true)
 @Composable
 private fun CopilotHomeListeningPreview() {
-    MotoPilotTheme {
+    VectraTheme {
         CopilotHomeScreen(
             voiceState = VoiceCommandState(
                 status = VoiceRecognitionStatus.Listening,
@@ -1133,10 +1133,10 @@ private fun CopilotHomeListeningPreview() {
     }
 }
 
-@Preview(name = "MotoPilot Hablando", showSystemUi = true)
+@Preview(name = "Vectra Copilot Hablando", showSystemUi = true)
 @Composable
 private fun CopilotHomeSpeakingPreview() {
-    MotoPilotTheme {
+    VectraTheme {
         CopilotHomeScreen(
             voiceState = VoiceCommandState(),
             audioState = AudioHelperState(

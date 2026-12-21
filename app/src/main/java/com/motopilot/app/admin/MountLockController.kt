@@ -25,7 +25,7 @@ import java.security.SecureRandom
  * Montado  = alimentación externa + intercom conectado -> se quita el PIN y el copiloto opera todo.
  * Desmontado = falta cualquiera de las dos              -> se pone el PIN y se bloquea al instante.
  *
- * Requiere que MotoPilot sea dueño del dispositivo (adb shell dpm set-device-owner ...).
+ * Requiere que Vectra Copilot sea dueño del dispositivo (adb shell dpm set-device-owner ...).
  * Ante cualquier duda o error, el equipo queda bloqueado (falla cerrado).
  */
 class MountLockController(context: Context) {
@@ -249,7 +249,7 @@ class MountLockController(context: Context) {
     }
 
     companion object {
-        private const val TAG = "MotoPilot.MountLock"
+        private const val TAG = "Vectra.MountLock"
         private const val PREFS = "motopilot_mount_lock"
         private const val KEY_PIN = "pin"
         private const val KEY_ENABLED = "enabled"

@@ -150,7 +150,7 @@ class NearbyPlacesFinder(context: Context) {
     }
 
     private companion object {
-        const val TAG = "MotoPilot.Nearby"
+        const val TAG = "Vectra.Nearby"
         const val ENDPOINT = "https://nominatim.openstreetmap.org/search"
         /** Medio lado del recuadro, en grados: unos 1,3 km, 4,5 km y 13 km. */
         val BOX_STEPS_DEG = listOf(0.012, 0.04, 0.12)

@@ -131,7 +131,7 @@ private fun Modifier.area(a: Area, u: Float, density: Density): Modifier = with(
 private enum class Glyph { Previous, Play, Pause, Next }
 
 /**
- * Reproductor con el diseño de MotoPilot. La música sale de la app real (YouTube Music u otra),
+ * Reproductor con el diseño de Vectra Copilot. La música sale de la app real (YouTube Music u otra),
  * que queda detrás: acá se muestra lo que suena y se le mandan las órdenes.
  */
 @Composable

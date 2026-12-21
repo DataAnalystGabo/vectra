@@ -148,7 +148,7 @@ class AudioDuckingController(context: Context) {
     }
 
     /**
-     * Llamado antes de que MotoPilot hable por el canal de música (sin casco). Devuelve si se
+     * Llamado antes de que Vectra Copilot hable por el canal de música (sin casco). Devuelve si se
      * obtuvo el foco de audio.
      */
     fun prepareForMediaChannelSpeech(): Boolean {
@@ -264,7 +264,7 @@ class AudioDuckingController(context: Context) {
     }
 
     companion object {
-        private const val TAG = "MotoPilot.DuckCtrl"
+        private const val TAG = "Vectra.DuckCtrl"
         private const val SAFETY_WATCHDOG_MS = 20_000L
         private const val RESUME_CHECK_DELAY_MS = 1_200L
         private const val FADE_IN_POLL_MS = 40L

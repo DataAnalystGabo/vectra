@@ -19,7 +19,7 @@ import android.view.WindowInsetsController
 import com.motopilot.app.ui.BootSplashView
 
 /**
- * Pantalla de inicio del equipo dedicado. Trae al frente la única instancia de MotoPilot y,
+ * Pantalla de inicio del equipo dedicado. Trae al frente la única instancia de Vectra Copilot y,
  * en el encendido del teléfono, muestra la pantalla de arranque con su barra de carga.
  *
  * Funciona desde el arranque del teléfono (antes de que Android habilite el almacenamiento),
@@ -47,19 +47,19 @@ class HomeActivity : Activity() {
             val reply = try {
                 resultData?.getParcelable<ResultReceiver>(BootSplashView.KEY_REPLY)
             } catch (e: Exception) {
-                android.util.Log.w("MotoPilot.Boot", "No se pudo leer el canal de respuesta.", e)
+                android.util.Log.w("Vectra.Boot", "No se pudo leer el canal de respuesta.", e)
                 null
             }
-            android.util.Log.i("MotoPilot.Boot", "App lista; completando la barra.")
+            android.util.Log.i("Vectra.Boot", "App lista; completando la barra.")
             view.complete {
-                android.util.Log.i("MotoPilot.Boot", "Barra completa; se muestra la app.")
+                android.util.Log.i("Vectra.Boot", "Barra completa; se muestra la app.")
                 reply?.send(0, null)
             }
         }
     }
 
     private val unlockReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = openMotoPilot()
+        override fun onReceive(context: Context, intent: Intent) = openVectra()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -153,7 +153,7 @@ class HomeActivity : Activity() {
         super.onResume()
         if (preview) return
         if (getSystemService(UserManager::class.java)?.isUserUnlocked == true) {
-            openMotoPilot()
+            openVectra()
         } else if (!waitingUnlock) {
             registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_UNLOCKED))
             waitingUnlock = true
@@ -176,7 +176,7 @@ class HomeActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun openMotoPilot() {
+    private fun openVectra() {
         if (launched) return
         splash?.stage(BootSplashView.APP_STARTING, BootSplashView.APP_DRAWING, APP_START_MS)
         startActivity(

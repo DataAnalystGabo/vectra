@@ -1,8 +1,8 @@
 <resources>
-    <string name="app_name">Vectra</string>
-    <string name="whatsapp_listener_label">Vectra — Lector de WhatsApp</string>
-    <string name="copilot_channel_name">Vectra Copiloto Activo</string>
+    <string name="app_name">Vectra Copilot</string>
+    <string name="whatsapp_listener_label">Vectra Copilot: lector de WhatsApp</string>
+    <string name="copilot_channel_name">Vectra Copilot activo</string>
     <string name="copilot_channel_description">Mantiene activo el servicio del copiloto de voz en segundo plano.</string>
-    <string name="maps_reader_label">MotoPilot: lector de Maps</string>
+    <string name="maps_reader_label">Vectra Copilot: lector de Maps</string>
     <string name="maps_reader_description">Lee los resultados de búsqueda de Google Maps para decirlos por voz y elegir uno.</string>
 </resources>

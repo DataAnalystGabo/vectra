@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "MotoPilot"
+rootProject.name = "vectra-copilot"
 include(":app")

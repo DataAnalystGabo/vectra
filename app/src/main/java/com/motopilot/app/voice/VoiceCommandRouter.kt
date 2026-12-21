@@ -508,11 +508,11 @@ object VoiceCommandParser {
 }
 
 /**
- * Router central de comandos ejecutables de MotoPilot.
+ * Router central de comandos ejecutables de Vectra Copilot.
  * Conecta las transcripciones finales (e hipótesis N-best) con acciones del sistema
  * y feedback hablado mediante [AudioHelper].
  *
- * En modo intercomunicador ([inActiveScoSession] = true), MotoPilot responde directamente
+ * En modo intercomunicador ([inActiveScoSession] = true), Vectra Copilot responde directamente
  * dentro de la sesión Bluetooth SCO ya abierta (latencia <25 ms, cero interferencia de cambio
  * de códec) y cierra SCO una sola vez al finalizar el turno para volver a A2DP estéreo.
  */
@@ -975,7 +975,7 @@ class VoiceCommandRouter(
     }
 
     companion object {
-        private const val TAG = "MotoPilot.CmdRouter"
+        private const val TAG = "Vectra.CmdRouter"
         private const val NAV_STARTING_PHRASE = "Iniciando navegación."
         private const val CHOICE_VALID_MS = 45_000L
         private const val MAX_CHOICE_RETRIES = 2

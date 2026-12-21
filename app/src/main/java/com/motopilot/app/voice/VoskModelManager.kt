@@ -223,7 +223,7 @@ class VoskModelManager(context: Context) {
     }
 
     companion object {
-        private const val TAG = "MotoPilot.VoskModel"
+        private const val TAG = "Vectra.VoskModel"
         private const val MODEL_DIR_NAME = "vosk-model-small-es-0.42"
         private const val MODEL_URL =
             "https://alphacephei.com/vosk/models/vosk-model-small-es-0.42.zip"

@@ -59,7 +59,7 @@ data class AudioHelperState(
 /**
  * Helper desacoplado de la UI encargado de la lectura de voz en español offline:
  * - Prioriza Google TTS offline si está instalado y precalienta el motor al iniciar.
- * - Pre-sintetiza en caché WAV las respuestas cortas más frecuentes de MotoPilot para
+ * - Pre-sintetiza en caché WAV las respuestas cortas más frecuentes de Vectra Copilot para
  *   reproducirlas vía AudioTrack en <25 ms (eliminando el delay de 1.5 s) con ondas
  *   sincronizadas muestra por muestra al PCM real.
  * - Enruta todo por USAGE_MEDIA + STREAM_MUSIC con LoudnessEnhancer (+6.5 dB) en sesión dedicada.
@@ -93,7 +93,7 @@ class AudioHelper(
         get() = externalDuckingController ?: ownedDuckingController!!
     private val mainHandler = Handler(Looper.getMainLooper())
     private val wavPlaybackExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "MotoPilot-WavAudio").apply { isDaemon = true }
+        Thread(runnable, "Vectra-WavAudio").apply { isDaemon = true }
     }
     private val lock = Any()
     private val utteranceCounter = AtomicInteger(0)
@@ -1732,7 +1732,7 @@ class AudioHelper(
     }
 
     companion object {
-        private const val TAG = "MotoPilot.AudioHelper"
+        private const val TAG = "Vectra.AudioHelper"
         private const val ENGINE_PARK_DELAY_MS = 20_000L
         private const val GOOGLE_TTS_PACKAGE = "com.google.android.tts"
         private const val LEGACY_TTS_CACHE_DIR_NAME = "motopilot_tts_cache"

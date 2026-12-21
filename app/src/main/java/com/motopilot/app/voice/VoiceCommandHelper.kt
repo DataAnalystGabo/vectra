@@ -701,7 +701,7 @@ class VoiceCommandHelper(
     }
 
     companion object {
-        private const val TAG = "MotoPilot.VoiceHelper"
+        private const val TAG = "Vectra.VoiceHelper"
         private const val DEFAULT_LANGUAGE_TAG = "es-AR"
         private const val MAX_HISTORY_SIZE = 20
         private const val MAX_NBEST_RESULTS = 5

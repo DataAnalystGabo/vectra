@@ -7,7 +7,7 @@ import android.content.Intent
 import android.util.Log
 import com.motopilot.app.service.CopilotService
 
-/** Receptor de administrador: MotoPilot debe ser dueño del dispositivo (device owner). */
+/** Receptor de administrador: Vectra Copilot debe ser dueño del dispositivo (device owner). */
 class MotoPilotAdminReceiver : DeviceAdminReceiver()
 
 /**
@@ -18,7 +18,7 @@ class MotoPilotAdminReceiver : DeviceAdminReceiver()
 class MountLockBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_LOCKED_BOOT_COMPLETED) return
-        Log.i("MotoPilot.MountLock", "Arranque del equipo: se aplica el bloqueo por defecto.")
+        Log.i("Vectra.MountLock", "Arranque del equipo: se aplica el bloqueo por defecto.")
         val controller = MountLockController(context)
         if (!controller.isEnabled()) return
         controller.lockDown("arranque del equipo")
@@ -26,7 +26,7 @@ class MountLockBootReceiver : BroadcastReceiver() {
             try {
                 CopilotService.start(context)
             } catch (e: Exception) {
-                Log.e("MotoPilot.MountLock", "No se pudo encender la vigilancia al arrancar.", e)
+                Log.e("Vectra.MountLock", "No se pudo encender la vigilancia al arrancar.", e)
             }
         }
     }
@@ -47,9 +47,9 @@ class MaintenanceReceiver : BroadcastReceiver() {
         val ok = try {
             dpm.setApplicationHidden(admin, pkg, hidden)
         } catch (e: Exception) {
-            Log.e("MotoPilot.Maintenance", "Fallo al cambiar $pkg", e)
+            Log.e("Vectra.Maintenance", "Fallo al cambiar $pkg", e)
             false
         }
-        Log.i("MotoPilot.Maintenance", "$pkg oculto=$hidden resultado=$ok")
+        Log.i("Vectra.Maintenance", "$pkg oculto=$hidden resultado=$ok")
     }
 }

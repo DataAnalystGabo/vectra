@@ -22,7 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * ForegroundService que mantiene vivo el núcleo de MotoPilot en segundo plano.
+ * ForegroundService que mantiene vivo el núcleo de Vectra Copilot en segundo plano.
  * Declarado con foregroundServiceType="microphone" para Android 14+.
  */
 class CopilotService : Service() {
@@ -149,7 +149,7 @@ class CopilotService : Service() {
     }
 
     companion object {
-        private const val TAG = "MotoPilot.CopilotSvc"
+        private const val TAG = "Vectra.CopilotSvc"
         private const val CHANNEL_ID = "motopilot_copilot_channel"
         private const val NOTIFICATION_ID = 1001
         private const val REQUEST_CODE_OPEN_APP = 100

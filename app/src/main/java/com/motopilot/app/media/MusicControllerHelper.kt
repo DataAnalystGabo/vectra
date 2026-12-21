@@ -27,7 +27,7 @@ import kotlinx.coroutines.flow.asStateFlow
 /** Botón propio del reproductor (aleatorio, repetir, me gusta...), tal como lo publica la app. */
 data class PlayerExtra(val actionId: String, val label: String)
 
-/** Lo que está sonando en la app de música, para dibujarlo con el diseño de MotoPilot. */
+/** Lo que está sonando en la app de música, para dibujarlo con el diseño de Vectra Copilot. */
 data class NowPlaying(
     val packageName: String,
     val appName: String,
@@ -78,7 +78,7 @@ sealed interface MusicActionResult {
 
 /**
  * Controlador multimedia desacoplado de la UI con cascada en 4 niveles pensada para
- * retomar el último tema en bandeja **sin tapar MotoPilot**:
+ * retomar el último tema en bandeja **sin tapar Vectra Copilot**:
  *
  * 1. Nivel 1: [MediaSessionManager.getActiveSessions] -> `transportControls.play()` directo.
  * 2. Nivel 2: Broadcast explícito `ACTION_MEDIA_BUTTON` al `MediaButtonReceiver` de YouTube Music /
@@ -86,7 +86,7 @@ sealed interface MusicActionResult {
  * 3. Nivel 3: Conexión en segundo plano vía [MediaBrowser] al `MediaBrowserService` de la app
  *    para ejecutar `transportControls.play()` sin abrir UI.
  * 4. Nivel 4 (último recurso si Samsung bloqueó el despertar en segundo plano): abre la app,
- *    dispara `play()` apenas registra su MediaSession y trae MotoPilot de vuelta al frente.
+ *    dispara `play()` apenas registra su MediaSession y trae Vectra Copilot de vuelta al frente.
  */
 class MusicControllerHelper(context: Context) {
 
@@ -104,7 +104,7 @@ class MusicControllerHelper(context: Context) {
     private var waitingForColdStartPlay: Boolean = false
 
     @Volatile
-    private var shouldReturnMotoPilotToFront: Boolean = false
+    private var shouldReturnVectraToFront: Boolean = false
 
     private val _isMusicPlaying = MutableStateFlow(false)
     val isMusicPlaying: StateFlow<Boolean> = _isMusicPlaying.asStateFlow()
@@ -127,10 +127,10 @@ class MusicControllerHelper(context: Context) {
                 (stateCode == PlaybackState.STATE_PLAYING || stateCode == PlaybackState.STATE_BUFFERING)
             ) {
                 Log.i(TAG, "Reproducción confirmada tras arranque en frío.")
-                val returnToFront = shouldReturnMotoPilotToFront
+                val returnToFront = shouldReturnVectraToFront
                 cancelPendingColdStart()
                 if (returnToFront) {
-                    bringMotoPilotToFront()
+                    bringVectraToFront()
                 }
             }
             updatePlayingState()
@@ -188,9 +188,9 @@ class MusicControllerHelper(context: Context) {
     private val coldStartPlayRetryRunnable = Runnable {
         if (!waitingForColdStartPlay) return@Runnable
         if (hasPlayingExternalMediaSession()) {
-            val returnToFront = shouldReturnMotoPilotToFront
+            val returnToFront = shouldReturnVectraToFront
             cancelPendingColdStart()
-            if (returnToFront) bringMotoPilotToFront()
+            if (returnToFront) bringVectraToFront()
             updatePlayingState()
             return@Runnable
         }
@@ -205,10 +205,10 @@ class MusicControllerHelper(context: Context) {
     }
 
     private val finalReturnToFrontRunnable = Runnable {
-        val returnToFront = shouldReturnMotoPilotToFront
+        val returnToFront = shouldReturnVectraToFront
         cancelPendingColdStart()
         if (returnToFront) {
-            bringMotoPilotToFront()
+            bringVectraToFront()
         }
         updatePlayingState()
     }
@@ -318,7 +318,7 @@ class MusicControllerHelper(context: Context) {
         // Nivel 2: despertar en segundo plano SIN abrir UI (MediaButtonReceiver explícito + AudioManager)
         cancelPendingColdStart()
         waitingForColdStartPlay = true
-        shouldReturnMotoPilotToFront = false
+        shouldReturnVectraToFront = false
         _isMusicPlaying.value = true
 
         val targetPackage = findFirstInstalledMusicPackage()
@@ -466,7 +466,7 @@ class MusicControllerHelper(context: Context) {
 
     /**
      * Nivel 3: conecta un MediaBrowser al MediaBrowserService de la app de música en segundo plano
-     * y llama a transportControls.play() sin abrir ninguna ventana sobre MotoPilot.
+     * y llama a transportControls.play() sin abrir ninguna ventana sobre Vectra Copilot.
      */
     private fun tryBackgroundMediaBrowserPlay(packageName: String) {
         disconnectMediaBrowser()
@@ -528,7 +528,7 @@ class MusicControllerHelper(context: Context) {
     /**
      * Nivel 4 (último recurso si Samsung bloqueó el arranque en segundo plano):
      * abre brevemente la app de música para despertar su proceso, envía play() en cuanto
-     * aparece su MediaSession y trae MotoPilot automáticamente de vuelta al frente.
+     * aparece su MediaSession y trae Vectra Copilot automáticamente de vuelta al frente.
      */
     private fun launchInstalledMusicAppAndReturnToFront() {
         val targetPackage = findFirstInstalledMusicPackage()
@@ -544,8 +544,8 @@ class MusicControllerHelper(context: Context) {
             tryLaunchWithPlayFromSearch(targetPackage)
 
         if (launched) {
-            shouldReturnMotoPilotToFront = true
-            Log.i(TAG, "Nivel 4: despertando $appName para retomar cola y volver a MotoPilot.")
+            shouldReturnVectraToFront = true
+            Log.i(TAG, "Nivel 4: despertando $appName para retomar cola y volver a Vectra Copilot.")
             mainHandler.postDelayed(coldStartPlayRetryRunnable, 900L)
             mainHandler.postDelayed(coldStartPlayRetryRunnable, 1_800L)
             mainHandler.postDelayed(coldStartPlayRetryRunnable, 2_700L)
@@ -557,15 +557,15 @@ class MusicControllerHelper(context: Context) {
         }
     }
 
-    private fun bringMotoPilotToFront() {
+    private fun bringVectraToFront() {
         try {
             val intent = Intent(appContext, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
             }
             appContext.startActivity(intent)
-            Log.i(TAG, "MotoPilot devuelto al frente tras despertar reproductor.")
+            Log.i(TAG, "Vectra Copilot devuelto al frente tras despertar reproductor.")
         } catch (e: Exception) {
-            Log.w(TAG, "No se pudo devolver MotoPilot al frente.", e)
+            Log.w(TAG, "No se pudo devolver Vectra Copilot al frente.", e)
         }
     }
 
@@ -708,7 +708,7 @@ class MusicControllerHelper(context: Context) {
 
     /**
      * Comprueba EXCLUSIVAMENTE sesiones multimedia externas (YouTube Music, Spotify, etc.),
-     * sin confundirse nunca con el AudioTrack de voz del propio MotoPilot.
+     * sin confundirse nunca con el AudioTrack de voz del propio Vectra Copilot.
      */
     private fun hasPlayingExternalMediaSession(): Boolean {
         val controllers = queryActiveSessionsSafely()
@@ -788,7 +788,7 @@ class MusicControllerHelper(context: Context) {
 
     private fun cancelPendingColdStart() {
         waitingForColdStartPlay = false
-        shouldReturnMotoPilotToFront = false
+        shouldReturnVectraToFront = false
         mainHandler.removeCallbacks(level3MediaBrowserRunnable)
         mainHandler.removeCallbacks(level4ForegroundFallbackRunnable)
         mainHandler.removeCallbacks(coldStartPlayRetryRunnable)
@@ -852,7 +852,7 @@ class MusicControllerHelper(context: Context) {
 
     companion object {
         private const val YOUTUBE_MUSIC_PACKAGE = "com.google.android.apps.youtube.music"
-        private const val TAG = "MotoPilot.MusicCtrl"
+        private const val TAG = "Vectra.MusicCtrl"
         private const val PLAYBACK_RECHECK_DELAY_MS = 2_400L
         private const val LEVEL3_MEDIABROWSER_DELAY_MS = 900L
         private const val LEVEL4_FALLBACK_DELAY_MS = 2_100L

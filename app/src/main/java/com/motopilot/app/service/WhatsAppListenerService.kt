@@ -83,7 +83,7 @@ class WhatsAppListenerService : NotificationListenerService() {
     }
 
     companion object {
-        private const val TAG = "MotoPilot.WhatsApp"
+        private const val TAG = "Vectra.WhatsApp"
         const val WHATSAPP_PACKAGE = "com.whatsapp"
 
         /**

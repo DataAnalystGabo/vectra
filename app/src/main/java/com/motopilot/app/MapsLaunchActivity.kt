@@ -81,7 +81,7 @@ class MapsLaunchActivity : Activity() {
     }
 
     companion object {
-        private const val TAG = "MotoPilot.MapsLaunch"
+        private const val TAG = "Vectra.MapsLaunch"
         private const val MAPS_PACKAGE = "com.google.android.apps.maps"
         const val EXTRA_NAV_URI = "nav_uri"
     }

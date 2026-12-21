@@ -720,7 +720,7 @@ class BluetoothAudioHelper(context: Context) {
     }
 
     companion object {
-        private const val TAG = "MotoPilot.BtAudio"
+        private const val TAG = "Vectra.BtAudio"
         private const val SCO_CONNECT_TIMEOUT_MS = 900L
         private const val SCO_FAST_POLL_INTERVAL_MS = 35L
         private const val SCO_RF_SETTLE_MS = 55L

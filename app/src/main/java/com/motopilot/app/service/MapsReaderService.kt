@@ -114,7 +114,7 @@ class MapsReaderService : AccessibilityService() {
 
     /**
      * Cierra el proceso de Maps. Android no deja que una app cierre a otra que se usó recién, así
-     * que, como dueña del equipo, MotoPilot la oculta y la vuelve a mostrar: eso la detiene sin
+     * que, como dueña del equipo, Vectra Copilot la oculta y la vuelve a mostrar: eso la detiene sin
      * tocar sus datos. Sin ese permiso se intenta el cierre común, que puede no alcanzar.
      */
     private fun stopMaps() {
@@ -345,7 +345,7 @@ class MapsReaderService : AccessibilityService() {
     }
 
     companion object {
-        private const val TAG = "MotoPilot.MapsReader"
+        private const val TAG = "Vectra.MapsReader"
         /** Solo para diagnóstico: vuelca al registro lo que se ve en la ventana activa. */
         const val ACTION_DEBUG_DUMP = "com.motopilot.app.DEBUG_MAPS_DUMP"
 
