@@ -491,7 +491,9 @@ class MainActivity : ComponentActivity() {
                                 onSeek = { musicControllerHelper.seekTo(it) },
                                 onExtra = { musicControllerHelper.runExtra(it) },
                                 onSearch = { musicControllerHelper.playFromSearch(it) },
-                                onOpenApp = { musicControllerHelper.openPlayerApp() }
+                                onOpenApp = { musicControllerHelper.openPlayerApp() },
+                                readBattery = { rideLauncher.batteryPercent() },
+                                readSignal = { rideLauncher.signalLevel() }
                             )
                         }
 

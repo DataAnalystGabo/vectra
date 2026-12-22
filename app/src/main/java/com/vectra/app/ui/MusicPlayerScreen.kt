@@ -1,5 +1,6 @@
 package com.vectra.app.ui
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -7,8 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,23 +35,42 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
+import com.vectra.app.R
 import com.vectra.app.media.NowPlaying
 import com.vectra.app.media.PlayerExtra
 import kotlin.math.roundToInt
@@ -59,76 +79,122 @@ import kotlinx.coroutines.delay
 /** Rectángulo en las medidas del diseño (720 x 1600 vertical, 1600 x 720 horizontal). */
 private class Area(val left: Float, val top: Float, val right: Float, val bottom: Float)
 
+/** Recorte de la hoja de piezas; se dibuja en el mismo lugar del que se recortó. */
+private class Piece(val x: Int, val y: Int, val w: Int, val h: Int)
+
+/**
+ * Dónde va cada parte viva sobre la imagen del diseño (diseno/), medido sobre esa imagen
+ * llevada a 720 x 1600 (vertical) o 1600 x 720 (horizontal). El fondo trae todo lo fijo:
+ * marco, paneles, iconos y rótulos.
+ */
 private class PlayerSpec(
     val width: Float,
     val height: Float,
-    val heading: Area,
-    val home: Area,
+    @DrawableRes val background: Int,
+    /** Hoja con el icono de pausa y el corazón encendido. */
+    @DrawableRes val fx: Int,
+    val status: Area,
+    val statusStyle: StatusStyle,
+    val menu: Area,
+    val search: Area,
+    /** Interior del marco de la tapa y el corte de sus esquinas. */
     val art: Area,
-    val title: Area,
-    val artist: Area,
-    val progress: Area,
+    val artCut: Float,
+    /** Renglones de texto: márgenes y línea de base de cada uno. */
+    val textLeft: Float,
+    val textRight: Float,
+    val textCentered: Boolean,
+    val titleBaseline: Float,
+    val titleFont: Float,
+    val artistBaseline: Float,
+    val artistFont: Float,
+    val bar: Area,
+    val timeBaseline: Float,
+    val timeFont: Float,
     val previous: Area,
     val play: Area,
     val next: Area,
-    val shuffle: Area,
-    val repeat: Area,
     val like: Area,
-    val search: Area,
     val openApp: Area,
-    val upNext: Area
+    val pausePiece: Piece,
+    val heartPiece: Piece
 )
 
 private val PortraitPlayer = PlayerSpec(
     width = 720f, height = 1600f,
-    heading = Area(58f, 112f, 420f, 180f),
-    home = Area(470f, 108f, 662f, 188f),
-    art = Area(58f, 226f, 662f, 830f),
-    title = Area(72f, 852f, 662f, 912f),
-    artist = Area(72f, 916f, 662f, 960f),
-    progress = Area(72f, 978f, 662f, 1058f),
-    previous = Area(58f, 1080f, 244f, 1250f),
-    play = Area(260f, 1080f, 460f, 1250f),
-    next = Area(476f, 1080f, 662f, 1250f),
-    shuffle = Area(58f, 1270f, 244f, 1352f),
-    repeat = Area(260f, 1270f, 460f, 1352f),
-    like = Area(476f, 1270f, 662f, 1352f),
-    search = Area(58f, 1372f, 352f, 1462f),
-    openApp = Area(368f, 1372f, 662f, 1462f),
-    upNext = Area(72f, 1480f, 662f, 1530f)
+    background = R.drawable.player_bg_portrait, fx = R.drawable.player_fx_portrait,
+    status = Area(380f, 122f, 662f, 166f),
+    statusStyle = StatusStyle(
+        clockFont = 42f, barsWidth = 43f, barsHeight = 33f,
+        batteryWidth = 68f, batteryHeight = 34f, percentFont = 25f, percentInside = true
+    ),
+    menu = Area(57f, 207f, 344f, 404f),
+    search = Area(376f, 207f, 662f, 404f),
+    art = Area(200f, 482f, 520f, 802f), artCut = 21f,
+    textLeft = 110f, textRight = 640f, textCentered = true,
+    titleBaseline = 890f, titleFont = 64.5f,
+    artistBaseline = 932f, artistFont = 36.5f,
+    bar = Area(122f, 965f, 612f, 988f),
+    timeBaseline = 1020f, timeFont = 30f,
+    previous = Area(58f, 1098f, 235f, 1275f),
+    play = Area(266f, 1097f, 454f, 1276f),
+    next = Area(485f, 1098f, 662f, 1275f),
+    like = Area(57f, 1312f, 344f, 1509f),
+    openApp = Area(376f, 1312f, 662f, 1509f),
+    pausePiece = Piece(310, 1128, 98, 116),
+    heartPiece = Piece(150, 1338, 102, 98)
 )
 
 private val LandscapePlayer = PlayerSpec(
     width = 1600f, height = 720f,
-    heading = Area(70f, 36f, 400f, 100f),
-    home = Area(1340f, 30f, 1540f, 104f),
-    art = Area(70f, 124f, 610f, 664f),
-    title = Area(650f, 124f, 1540f, 184f),
-    artist = Area(650f, 188f, 1540f, 230f),
-    progress = Area(650f, 246f, 1540f, 322f),
-    previous = Area(636f, 342f, 920f, 492f),
-    play = Area(940f, 342f, 1236f, 492f),
-    next = Area(1256f, 342f, 1540f, 492f),
-    shuffle = Area(636f, 510f, 920f, 582f),
-    repeat = Area(940f, 510f, 1236f, 582f),
-    like = Area(1256f, 510f, 1540f, 582f),
-    search = Area(636f, 598f, 1078f, 672f),
-    openApp = Area(1098f, 598f, 1540f, 672f),
-    upNext = Area(650f, 44f, 1320f, 92f)
+    background = R.drawable.player_bg_landscape, fx = R.drawable.player_fx_landscape,
+    status = Area(1200f, 89f, 1505f, 133f),
+    statusStyle = StatusStyle(
+        clockFont = 38f, barsWidth = 35f, barsHeight = 27f,
+        batteryWidth = 47f, batteryHeight = 24f, percentFont = 38f, percentInside = false
+    ),
+    menu = Area(116f, 198f, 438f, 393f),
+    search = Area(116f, 429f, 438f, 623f),
+    art = Area(525f, 233f, 697f, 405f), artCut = 11.5f,
+    textLeft = 731f, textRight = 1110f, textCentered = false,
+    titleBaseline = 283.5f, titleFont = 57f,
+    artistBaseline = 322f, artistFont = 35f,
+    bar = Area(729f, 352f, 1108f, 373f),
+    timeBaseline = 403f, timeFont = 28f,
+    previous = Area(472f, 470f, 676f, 622f),
+    play = Area(706f, 470f, 912f, 622f),
+    next = Area(942f, 470f, 1148f, 622f),
+    like = Area(1183f, 198f, 1504f, 393f),
+    openApp = Area(1183f, 429f, 1504f, 623f),
+    pausePiece = Piece(766, 494, 88, 106),
+    heartPiece = Piece(1292, 230, 102, 90)
 )
 
-private val PanelFill = Color(0xFF130D0D)
-private val PanelEdge = Color(0xFF6A4545)
-private val FrameLine = Color(0xFF6E2C2B)
+// Colores tomados del diseño.
+private val TitleRed = Color(0xFFC04B4A)
+private val ArtistTeal = Color(0xFF58A0A6)
+private val TimeTeal = Color(0xFF566F74)
+private val BarBright = Color(0xFF529CA3)
+private val BarDim = Color(0xFF203539)
 private val TextBright = Color(0xFFDCEFF0)
 private val TealDim = Color(0xFF3E8287)
+
+/** La condensada gruesa del título del diseño. */
+@OptIn(ExperimentalTextApi::class)
+private val TitleFont = FontFamily(
+    Font(
+        R.font.oswald,
+        weight = FontWeight.SemiBold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(550))
+    )
+)
+
+private val ArtistFont = FontFamily(Font(R.font.rajdhani_semibold, weight = FontWeight.SemiBold))
 
 private fun Modifier.area(a: Area, u: Float, density: Density): Modifier = with(density) {
     offset { IntOffset((a.left * u).roundToInt(), (a.top * u).roundToInt()) }
         .size(((a.right - a.left) * u).toDp(), ((a.bottom - a.top) * u).toDp())
 }
-
-private enum class Glyph { Previous, Play, Pause, Next }
 
 /**
  * Reproductor con el diseño de Vectra. La música sale de la app real (YouTube Music u otra),
@@ -145,7 +211,9 @@ fun MusicPlayerScreen(
     onExtra: (PlayerExtra) -> Unit,
     onSearch: (String) -> Unit,
     onOpenApp: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    readBattery: () -> Int = { -1 },
+    readSignal: () -> Int = { -1 }
 ) {
     var position by remember { mutableStateOf(0L) }
     LaunchedEffect(nowPlaying) {
@@ -156,16 +224,15 @@ fun MusicPlayerScreen(
     }
     var searching by remember { mutableStateOf(false) }
 
-    val extras = nowPlaying?.extras.orEmpty()
-    val shuffle = extras.firstOrNull { it.label.contains("aleatori", true) || it.label.contains("shuffle", true) }
-    val repeat = extras.firstOrNull { it.label.contains("repet", true) || it.label.contains("repeat", true) }
-    val like = extras.firstOrNull {
+    val like = nowPlaying?.extras.orEmpty().firstOrNull {
         (it.label.contains("me gusta", true) && !it.label.contains("no me gusta", true)) ||
             it.label.equals("like", true)
     }
-    fun PlayerExtra.isOn() = !label.contains("desactivad", true) && !label.contains(" off", true)
-    val repeatOne = repeat?.label?.let { it.contains("una", true) || it.contains("one", true) } == true
+    val playing = nowPlaying?.isPlaying == true
+    val liked = nowPlaying?.liked == true
 
+    // La pantalla es la imagen del diseño con las partes vivas dibujadas encima, igual que el
+    // inicio: todo se ubica en las medidas del diseño y se escala entero.
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -176,6 +243,7 @@ fun MusicPlayerScreen(
         val density = LocalDensity.current
         val u = minOf(constraints.maxWidth / spec.width, constraints.maxHeight / spec.height)
         fun sp(units: Float): TextUnit = with(density) { (units * u).toSp() }
+        val sheet = ImageBitmap.imageResource(spec.fx)
 
         Box(
             modifier = Modifier.size(
@@ -183,111 +251,109 @@ fun MusicPlayerScreen(
                 with(density) { (spec.height * u).toDp() }
             )
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) { drawFrame(spec, u) }
-
-            Text(
-                text = "MÚSICA",
-                color = VectraRed,
-                style = hudTextStyle(sp(58f)),
-                maxLines = 1,
-                modifier = Modifier.area(spec.heading, u, density)
+            Image(
+                painter = painterResource(spec.background),
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier.fillMaxSize()
             )
 
-            HudPanel(spec.home, u, density, onClick = onBack) {
-                PanelLabel("INICIO", sp(32f), VectraTeal)
-            }
-
-            // Tapa del tema.
-            HudPanel(spec.art, u, density, onClick = null) {
-                val art = nowPlaying?.art
-                val inset = with(density) { (30f * u).toDp() }
-                if (art != null) {
-                    Image(
-                        bitmap = art.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(start = inset, top = inset * 0.6f, end = inset * 0.6f, bottom = inset * 0.6f)
-                            .clip(CutCornerShape(with(density) { (20f * u).toDp() }))
-                    )
-                } else {
-                    Canvas(modifier = Modifier.fillMaxSize()) { drawIdleBars(u) }
-                }
-            }
-
-            Text(
-                text = nowPlaying?.title ?: "SIN MÚSICA",
-                color = TextBright,
-                style = hudTextStyle(sp(46f)),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.area(spec.title, u, density)
-            )
-            Text(
-                text = nowPlaying?.artist?.takeIf { it.isNotBlank() } ?: if (nowPlaying == null) "Tocá reproducir para retomar" else "",
-                color = VectraTeal,
-                style = hudTextStyle(sp(32f)),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.area(spec.artist, u, density)
-            )
-
-            ProgressBar(
-                positionMs = position,
-                durationMs = nowPlaying?.durationMs ?: 0L,
-                enabled = nowPlaying?.canSeek == true,
+            StatusCluster(
+                spec = spec.statusStyle,
                 u = u,
-                timeSize = sp(27f),
+                readBattery = readBattery,
+                readSignal = readSignal,
+                modifier = Modifier.area(spec.status, u, density)
+            )
+
+            // Tapa del tema, dentro del marco del diseño.
+            val art = nowPlaying?.art
+            if (art != null) {
+                Image(
+                    bitmap = art.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .area(spec.art, u, density)
+                        .clip(CutCornerShape(with(density) { (spec.artCut * u).toDp() }))
+                )
+            } else {
+                Canvas(modifier = Modifier.area(spec.art, u, density)) { drawIdleBars() }
+            }
+
+            HudLine(
+                text = (nowPlaying?.title ?: "Sin música").uppercase(),
+                color = TitleRed,
+                style = hudTextStyle(sp(spec.titleFont)).copy(
+                    fontFamily = TitleFont,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                spec = spec, baseline = spec.titleBaseline, u = u,
+                align = if (spec.textCentered) 0 else -1
+            )
+            HudLine(
+                text = (
+                    nowPlaying?.artist?.takeIf { it.isNotBlank() }
+                        ?: if (nowPlaying == null) "Tocá reproducir para retomar" else ""
+                    ).uppercase(),
+                color = ArtistTeal,
+                style = hudTextStyle(sp(spec.artistFont)).copy(fontFamily = ArtistFont, fontWeight = FontWeight.SemiBold),
+                spec = spec, baseline = spec.artistBaseline, u = u,
+                align = if (spec.textCentered) 0 else -1
+            )
+
+            var dragFraction by remember { mutableStateOf<Float?>(null) }
+            val durationMs = nowPlaying?.durationMs ?: 0L
+            val fraction = dragFraction
+                ?: if (durationMs > 0) (position.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+            ProgressBar(
+                fraction = fraction,
+                durationMs = durationMs,
+                enabled = nowPlaying?.canSeek == true,
+                bar = spec.bar,
+                u = u,
+                onDrag = { dragFraction = it },
                 onSeek = { target ->
+                    dragFraction = null
                     position = target
                     onSeek(target)
                 },
-                modifier = Modifier.area(spec.progress, u, density)
+                modifier = Modifier.area(
+                    // Zona de toque más alta que la barra, para acertarle con guantes.
+                    Area(spec.bar.left, spec.bar.top - TOUCH_ABOVE, spec.bar.right, spec.bar.bottom + TOUCH_BELOW),
+                    u, density
+                )
+            )
+            val timeStyle = hudTextStyle(sp(spec.timeFont))
+            HudLine(
+                text = formatTime(if (dragFraction != null) (fraction * durationMs).toLong() else position),
+                color = TimeTeal, style = timeStyle,
+                spec = spec, baseline = spec.timeBaseline, u = u, align = -1,
+                left = spec.bar.left, right = spec.bar.right
+            )
+            HudLine(
+                text = if (durationMs > 0) formatTime(durationMs) else "--:--",
+                color = TimeTeal, style = timeStyle,
+                spec = spec, baseline = spec.timeBaseline, u = u, align = 1,
+                left = spec.bar.left, right = spec.bar.right
             )
 
-            HudPanel(spec.previous, u, density, onClick = onPrevious, label = "Anterior") {
-                Canvas(modifier = Modifier.fillMaxSize()) { drawGlyph(Glyph.Previous, VectraTeal, u) }
-            }
-            HudPanel(spec.play, u, density, onClick = onPlayPause, label = "Reproducir o pausar", active = true) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawGlyph(if (nowPlaying?.isPlaying == true) Glyph.Pause else Glyph.Play, VectraTeal, u)
+            // Piezas que cambian con el estado: pausa (suena) o reproducir, y el corazón encendido.
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                scale(scale = u, pivot = Offset.Zero) {
+                    if (playing) drawPiece(sheet, spec.pausePiece) else drawPlayGlyph(spec.pausePiece)
+                    if (liked) drawPiece(sheet, spec.heartPiece)
                 }
             }
-            HudPanel(spec.next, u, density, onClick = onNext, label = "Siguiente") {
-                Canvas(modifier = Modifier.fillMaxSize()) { drawGlyph(Glyph.Next, VectraTeal, u) }
-            }
 
-            val shuffleOn = shuffle?.isOn() == true
-            HudPanel(spec.shuffle, u, density, onClick = shuffle?.let { { onExtra(it) } }, active = shuffleOn) {
-                PanelLabel("ALEATORIO", sp(27f), if (shuffleOn) VectraTeal else TealDim)
-            }
-            val repeatOn = repeat?.isOn() == true
-            HudPanel(spec.repeat, u, density, onClick = repeat?.let { { onExtra(it) } }, active = repeatOn) {
-                PanelLabel(if (repeatOne) "REPETIR 1" else "REPETIR", sp(27f), if (repeatOn) VectraTeal else TealDim)
-            }
-            val liked = nowPlaying?.liked == true
-            HudPanel(spec.like, u, density, onClick = like?.let { { onExtra(it) } }, active = liked) {
-                PanelLabel("ME GUSTA", sp(27f), if (liked) VectraRed else TealDim)
-            }
-
-            HudPanel(spec.search, u, density, onClick = { searching = true }) {
-                PanelLabel("BUSCAR", sp(30f), VectraTeal)
-            }
-            HudPanel(spec.openApp, u, density, onClick = onOpenApp) {
-                PanelLabel("ABRIR ${(nowPlaying?.appName ?: "APP").uppercase()}", sp(27f), TealDim)
-            }
-
-            nowPlaying?.upNext?.let { next ->
-                Text(
-                    text = "SIGUE · $next",
-                    color = TealDim,
-                    style = hudTextStyle(sp(26f)),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.area(spec.upNext, u, density)
-                )
-            }
+            val corner = 22f
+            HudButton(spec.menu, corner, u, density, "Menú", onBack)
+            HudButton(spec.search, corner, u, density, "Buscar") { searching = true }
+            HudButton(spec.previous, corner, u, density, "Anterior", onPrevious)
+            HudButton(spec.play, corner, u, density, if (playing) "Pausar" else "Reproducir", onPlayPause)
+            HudButton(spec.next, corner, u, density, "Siguiente", onNext)
+            HudButton(spec.like, corner, u, density, "Me gusta") { like?.let(onExtra) }
+            HudButton(spec.openApp, corner, u, density, "Abrir ${nowPlaying?.appName ?: "app"}", onOpenApp)
         }
 
         if (searching) {
@@ -305,137 +371,170 @@ fun MusicPlayerScreen(
     }
 }
 
+private const val TOUCH_ABOVE = 26f
+private const val TOUCH_BELOW = 40f
+
+/** Renglón de texto apoyado exactamente en la línea de base medida en el diseño. */
 @Composable
-private fun BoxScope.PanelLabel(text: String, size: TextUnit, color: Color) {
+private fun HudLine(
+    text: String,
+    color: Color,
+    style: TextStyle,
+    spec: PlayerSpec,
+    baseline: Float,
+    u: Float,
+    /** -1 a la izquierda, 0 centrado, 1 a la derecha. */
+    align: Int,
+    left: Float = spec.textLeft,
+    right: Float = spec.textRight
+) {
     Text(
         text = text,
         color = color,
-        style = hudTextStyle(size),
+        style = style,
         maxLines = 1,
+        softWrap = false,
         overflow = TextOverflow.Ellipsis,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.align(Alignment.Center)
+        modifier = Modifier.layout { measurable, _ ->
+            val maxWidth = ((right - left) * u).roundToInt().coerceAtLeast(0)
+            val placeable = measurable.measure(Constraints(maxWidth = maxWidth))
+            val firstBaseline = placeable[FirstBaseline]
+                .takeIf { it != AlignmentLine.Unspecified } ?: placeable.height
+            val x = left * u + when (align) {
+                0 -> (maxWidth - placeable.width) / 2f
+                1 -> (maxWidth - placeable.width).toFloat()
+                else -> 0f
+            }
+            layout(0, 0) {
+                placeable.place(x.roundToInt(), (baseline * u).roundToInt() - firstBaseline)
+            }
+        }
     )
 }
 
-/** Panel del diseño: esquinas cortadas, borde fino y la barra roja a la izquierda. */
+/** Zona de toque sobre un panel del fondo; se aclara apenas mientras está apretado. */
 @Composable
-private fun HudPanel(
+private fun HudButton(
     area: Area,
+    corner: Float,
     u: Float,
     density: Density,
-    onClick: (() -> Unit)?,
-    label: String? = null,
-    active: Boolean = false,
-    content: @Composable BoxScope.() -> Unit
+    label: String,
+    onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     Box(
         modifier = Modifier
             .area(area, u, density)
-            .drawBehind {
-                val bar = 9f * u
-                val gap = 14f * u
-                val cut = minOf(22f * u, size.height * 0.22f)
-                val body = Path().apply {
-                    moveTo(gap + cut, 0f)
-                    lineTo(size.width - cut, 0f)
-                    lineTo(size.width, cut)
-                    lineTo(size.width, size.height - cut)
-                    lineTo(size.width - cut, size.height)
-                    lineTo(gap + cut, size.height)
-                    lineTo(gap, size.height - cut)
-                    lineTo(gap, cut)
-                    close()
-                }
-                drawPath(body, PanelFill)
-                drawPath(body, if (active) VectraTeal.copy(alpha = 0.75f) else PanelEdge, style = Stroke(width = 1.8f * u))
-                val redBar = Path().apply {
-                    moveTo(bar, cut * 0.9f)
-                    lineTo(bar, size.height - cut * 0.9f)
-                    lineTo(0f, size.height - cut * 0.9f - bar)
-                    lineTo(0f, cut * 0.9f + bar)
-                    close()
-                }
-                drawPath(redBar, VectraRed.copy(alpha = if (onClick == null && label == null && !active) 0.9f else 1f))
-            }
-            .then(
-                if (onClick != null) {
-                    Modifier.clickable(
-                        interactionSource = interaction,
-                        indication = null,
-                        role = Role.Button,
-                        onClickLabel = label,
-                        onClick = onClick
-                    )
-                } else {
-                    Modifier
-                }
-            ),
-        content = content
+            .clip(CutCornerShape(with(density) { (corner * u).toDp() }))
+            .background(if (pressed) Color.White.copy(alpha = 0.07f) else Color.Transparent)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .semantics { contentDescription = label }
     )
 }
 
+/**
+ * Barra del diseño: dos corchetes y tres líneas (fina, gruesa, fina) que se encienden hasta
+ * donde va el tema. Las medidas internas salen de la barra vertical, de 23 unidades de alto.
+ */
 @Composable
 private fun ProgressBar(
-    positionMs: Long,
+    fraction: Float,
     durationMs: Long,
     enabled: Boolean,
+    bar: Area,
     u: Float,
-    timeSize: TextUnit,
+    onDrag: (Float?) -> Unit,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var dragFraction by remember { mutableStateOf<Float?>(null) }
-    val fraction = dragFraction
-        ?: if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
-    Box(modifier = modifier) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(enabled, durationMs) {
-                    if (!enabled || durationMs <= 0) return@pointerInput
-                    detectTapGestures { tap ->
-                        onSeek(((tap.x / size.width).coerceIn(0f, 1f) * durationMs).toLong())
-                    }
+    val k = (bar.bottom - bar.top) / 23f * u
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    Canvas(
+        modifier = modifier
+            .pointerInput(enabled, durationMs) {
+                if (!enabled || durationMs <= 0) return@pointerInput
+                detectTapGestures { tap ->
+                    onSeek((trackFraction(tap.x, size.width.toFloat(), k) * durationMs).toLong())
                 }
-                .pointerInput(enabled, durationMs) {
-                    if (!enabled || durationMs <= 0) return@pointerInput
-                    detectHorizontalDragGestures(
-                        onDragEnd = {
-                            dragFraction?.let { onSeek((it * durationMs).toLong()) }
-                            dragFraction = null
-                        },
-                        onDragCancel = { dragFraction = null }
-                    ) { change, _ ->
-                        dragFraction = (change.position.x / size.width).coerceIn(0f, 1f)
-                    }
-                }
-        ) {
-            val y = size.height * 0.30f
-            val x = size.width * fraction
-            drawLine(PanelEdge, Offset(0f, y), Offset(size.width, y), strokeWidth = 3f * u)
-            // Marcas de escala, como las reglas del marco.
-            for (i in 0..20) {
-                val tx = size.width * i / 20f
-                drawLine(PanelEdge, Offset(tx, y + 7f * u), Offset(tx, y + (if (i % 5 == 0) 17f else 12f) * u), strokeWidth = 1.5f * u)
             }
-            drawLine(VectraTeal, Offset(0f, y), Offset(x, y), strokeWidth = 5f * u, cap = StrokeCap.Square)
-            drawRect(VectraRed, topLeft = Offset(x - 4f * u, y - 14f * u), size = Size(8f * u, 28f * u))
+            .pointerInput(enabled, durationMs) {
+                if (!enabled || durationMs <= 0) return@pointerInput
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        dragging?.let { onSeek((it * durationMs).toLong()) }
+                        dragging = null
+                    },
+                    onDragCancel = {
+                        dragging = null
+                        onDrag(null)
+                    }
+                ) { change, _ ->
+                    val f = trackFraction(change.position.x, size.width.toFloat(), k)
+                    dragging = f
+                    onDrag(f)
+                }
+            }
+    ) {
+        val w = size.width
+        val top = TOUCH_ABOVE * u
+        val x0 = 10f * k
+        val x1 = w - 11f * k
+        val px = x0 + (x1 - x0) * fraction
+
+        fun line(from: Float, to: Float, y: Float, height: Float) {
+            drawRect(BarDim, Offset(from, top + y), Size(to - from, height))
+            val lit = minOf(px, to)
+            if (lit > from) drawRect(BarBright, Offset(from, top + y), Size(lit - from, height))
         }
-        Text(
-            text = formatTime(if (dragFraction != null) (fraction * durationMs).toLong() else positionMs),
-            color = VectraTeal,
-            style = hudTextStyle(timeSize),
-            modifier = Modifier.align(Alignment.BottomStart)
+        // Resplandor suave bajo la parte encendida.
+        if (px > x0) {
+            drawRect(
+                Brush.verticalGradient(
+                    listOf(Color.Transparent, BarBright.copy(alpha = 0.16f), Color.Transparent),
+                    startY = top - 9f * k,
+                    endY = top + 32f * k
+                ),
+                Offset(0f, top - 9f * k),
+                Size(px, 41f * k)
+            )
+        }
+        line(31f * k, x1, 0.3f * k, 2.4f * k)
+        line(x0, x1, 6f * k, 11.5f * k)
+        line(9f * k, w - 32f * k, 20.8f * k, 2.2f * k)
+
+        val stroke = Stroke(width = 5f * k, cap = StrokeCap.Butt, join = StrokeJoin.Miter)
+        drawPath(
+            Path().apply {
+                moveTo(2.5f * k, top + 23f * k)
+                lineTo(2.5f * k, top + 8f * k)
+                lineTo(8.5f * k, top + 2f * k)
+                lineTo(26f * k, top + 2f * k)
+            },
+            BarBright, style = stroke
         )
-        Text(
-            text = if (durationMs > 0) formatTime(durationMs) else "--:--",
-            color = TealDim,
-            style = hudTextStyle(timeSize),
-            modifier = Modifier.align(Alignment.BottomEnd)
+        drawPath(
+            Path().apply {
+                moveTo(w - 2.5f * k, top)
+                lineTo(w - 2.5f * k, top + 15f * k)
+                lineTo(w - 8.5f * k, top + 21f * k)
+                lineTo(w - 26f * k, top + 21f * k)
+            },
+            BarBright, style = stroke
         )
     }
+}
+
+private fun trackFraction(x: Float, width: Float, k: Float): Float {
+    val x0 = 10f * k
+    val x1 = width - 11f * k
+    return ((x - x0) / (x1 - x0)).coerceIn(0f, 1f)
 }
 
 @Composable
@@ -503,93 +602,75 @@ private fun formatTime(ms: Long): String {
     return if (hours > 0) "%d:%02d:%02d".format(hours, minutes, seconds) else "%d:%02d".format(minutes, seconds)
 }
 
-/** Marco fino rojo con esquinas cortadas y reglas, como el de la pantalla principal. */
-private fun DrawScope.drawFrame(spec: PlayerSpec, u: Float) {
-    val portrait = spec.height > spec.width
-    val left = (if (portrait) 24f else 46f) * u
-    val right = size.width - (if (portrait) 24f else 34f) * u
-    val top = (if (portrait) 90f else 16f) * u
-    val bottom = size.height - (if (portrait) 40f else 16f) * u
-    val cut = 26f * u
-    val frame = Path().apply {
-        moveTo(left + cut, top); lineTo(right - cut, top); lineTo(right, top + cut)
-        lineTo(right, bottom - cut); lineTo(right - cut, bottom); lineTo(left + cut, bottom)
-        lineTo(left, bottom - cut); lineTo(left, top + cut); close()
+private fun DrawScope.drawPiece(sheet: ImageBitmap, piece: Piece) {
+    drawImage(
+        image = sheet,
+        srcOffset = IntOffset(piece.x, piece.y),
+        srcSize = IntSize(piece.w, piece.h),
+        dstOffset = IntOffset(piece.x, piece.y),
+        dstSize = IntSize(piece.w, piece.h)
+    )
+}
+
+/**
+ * "Reproducir", con el lenguaje del icono de pausa del diseño: cuerpo rojo con filo claro y
+ * una barra turquesa rayada. Ocupa el lugar de la pieza de pausa (unidades del diseño).
+ */
+private fun DrawScope.drawPlayGlyph(piece: Piece) {
+    val cx = piece.x + piece.w / 2f
+    val cy = piece.y + piece.h / 2f
+    val h = piece.h * 0.80f
+    val left = cx - h * 0.26f
+    val triangle = Path().apply {
+        moveTo(left, cy - h / 2f)
+        lineTo(left + h * 0.72f, cy)
+        lineTo(left, cy + h / 2f)
+        close()
     }
-    drawPath(frame, FrameLine, style = Stroke(width = 1.6f * u))
-    // Rayitas diagonales en dos esquinas.
-    for (i in 0 until 7) {
-        val dx = i * 8f * u
-        drawLine(FrameLine, Offset(right - 150f * u + dx, top + 10f * u), Offset(right - 160f * u + dx, top + 20f * u), strokeWidth = 1.5f * u)
-        drawLine(FrameLine, Offset(left + 110f * u + dx, bottom - 10f * u), Offset(left + 100f * u + dx, bottom - 20f * u), strokeWidth = 1.5f * u)
-    }
-    // Reglas en el centro de los bordes largos.
-    for (i in -2..2) {
-        if (portrait) {
-            val x = size.width / 2f + i * 46f * u
-            drawLine(FrameLine, Offset(x, bottom - 8f * u), Offset(x, bottom + 8f * u), strokeWidth = 1.5f * u)
-        } else {
-            val y = size.height / 2f + i * 46f * u
-            drawLine(FrameLine, Offset(right - 8f * u, y), Offset(right + 8f * u, y), strokeWidth = 1.5f * u)
-        }
+    drawPath(triangle, Color(0xFFB54645))
+    drawPath(triangle, Color(0xFFD4625E), style = Stroke(width = 2.4f, join = StrokeJoin.Miter))
+    // Barra rayada, como los tramos turquesa de la pausa.
+    val barX = left - h * 0.20f
+    val barW = h * 0.10f
+    val segments = 5
+    val gap = h * 0.035f
+    val segH = (h - gap * (segments - 1)) / segments
+    for (i in 0 until segments) {
+        val y = cy - h / 2f + i * (segH + gap)
+        drawPath(
+            Path().apply {
+                moveTo(barX, y + barW * 0.6f)
+                lineTo(barX + barW, y)
+                lineTo(barX + barW, y + segH - barW * 0.6f)
+                lineTo(barX, y + segH)
+                close()
+            },
+            BarBright
+        )
     }
 }
 
 /** Sin tapa: las barras del icono de música, apagadas. */
-private fun DrawScope.drawIdleBars(u: Float) {
+private fun DrawScope.drawIdleBars() {
     val heights = floatArrayOf(0.32f, 0.5f, 0.4f, 0.72f, 0.56f, 0.9f, 0.62f)
     val barWidth = size.width * 0.055f
     val gap = barWidth * 0.55f
     val total = heights.size * barWidth + (heights.size - 1) * gap
     val base = size.height * 0.68f
     val maxHeight = size.height * 0.36f
-    var x = (size.width - total) / 2f + 7f * u
+    val step = maxHeight / 9f
+    var x = (size.width - total) / 2f
     for (h in heights) {
         val segments = (h * 9).toInt().coerceAtLeast(1)
         for (s in 0 until segments) {
-            val y = base - (s + 1) * (maxHeight / 9f)
-            drawRect(TealDim, topLeft = Offset(x, y), size = Size(barWidth, maxHeight / 9f - 3f * u))
+            drawRect(TealDim, topLeft = Offset(x, base - (s + 1) * step), size = Size(barWidth, step * 0.72f))
         }
         x += barWidth + gap
     }
-    drawLine(VectraRed, Offset((size.width - total) / 2f, base + 12f * u), Offset((size.width + total) / 2f + 14f * u, base + 12f * u), strokeWidth = 2.4f * u)
-}
-
-private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, u: Float) {
-    val cx = size.width / 2f + 7f * u
-    val cy = size.height / 2f
-    val h = size.height * 0.34f
-    fun triangle(tipX: Float, baseX: Float) = Path().apply {
-        moveTo(baseX, cy - h / 2f); lineTo(tipX, cy); lineTo(baseX, cy + h / 2f); close()
-    }
-    val stroke = Stroke(width = 3.2f * u)
-    when (glyph) {
-        Glyph.Play -> {
-            drawPath(triangle(cx + h * 0.55f, cx - h * 0.40f), color)
-            drawLine(VectraRed, Offset(cx - h * 0.62f, cy - h / 2f), Offset(cx - h * 0.62f, cy + h / 2f), strokeWidth = 3f * u)
-        }
-        Glyph.Pause -> {
-            val w = h * 0.26f
-            drawRect(color, topLeft = Offset(cx - h * 0.36f, cy - h / 2f), size = Size(w, h))
-            drawRect(color, topLeft = Offset(cx + h * 0.36f - w, cy - h / 2f), size = Size(w, h))
-        }
-        Glyph.Next -> {
-            val hh = h * 0.8f
-            val path = Path().apply {
-                moveTo(cx - hh * 0.75f, cy - hh / 2f); lineTo(cx - hh * 0.05f, cy); lineTo(cx - hh * 0.75f, cy + hh / 2f); close()
-                moveTo(cx - hh * 0.05f, cy - hh / 2f); lineTo(cx + hh * 0.65f, cy); lineTo(cx - hh * 0.05f, cy + hh / 2f); close()
-            }
-            drawPath(path, color, style = stroke)
-            drawLine(VectraRed, Offset(cx + hh * 0.82f, cy - hh / 2f), Offset(cx + hh * 0.82f, cy + hh / 2f), strokeWidth = 3.2f * u)
-        }
-        Glyph.Previous -> {
-            val hh = h * 0.8f
-            val path = Path().apply {
-                moveTo(cx + hh * 0.75f, cy - hh / 2f); lineTo(cx + hh * 0.05f, cy); lineTo(cx + hh * 0.75f, cy + hh / 2f); close()
-                moveTo(cx + hh * 0.05f, cy - hh / 2f); lineTo(cx - hh * 0.65f, cy); lineTo(cx + hh * 0.05f, cy + hh / 2f); close()
-            }
-            drawPath(path, color, style = stroke)
-            drawLine(VectraRed, Offset(cx - hh * 0.82f, cy - hh / 2f), Offset(cx - hh * 0.82f, cy + hh / 2f), strokeWidth = 3.2f * u)
-        }
-    }
+    drawLine(
+        VectraRed,
+        Offset((size.width - total) / 2f, base + step * 0.6f),
+        Offset((size.width + total) / 2f, base + step * 0.6f),
+        strokeWidth = step * 0.22f
+    )
 }

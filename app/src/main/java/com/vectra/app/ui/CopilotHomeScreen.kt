@@ -137,6 +137,22 @@ private class HomeSpec(
     val label: Zone,
     /** Maps, Música, WhatsApp, Teléfono: el mismo orden que el tablero. */
     val tiles: List<Zone>
+) {
+    val statusStyle = StatusStyle(
+        clockFont, barsWidth, barsHeight, batteryWidth, batteryHeight, percentFont, percentInside
+    )
+}
+
+/** Medidas de la hora, la señal y la batería, en unidades del diseño. */
+internal class StatusStyle(
+    val clockFont: Float,
+    val barsWidth: Float,
+    val barsHeight: Float,
+    val batteryWidth: Float,
+    val batteryHeight: Float,
+    val percentFont: Float,
+    /** En vertical el porcentaje va dentro de la batería; en horizontal, al lado. */
+    val percentInside: Boolean
 )
 
 /**
@@ -412,7 +428,7 @@ fun CopilotHomeScreen(
             IconFxLayer(spec = spec, u = u, modifier = Modifier.fillMaxSize())
 
             StatusCluster(
-                spec = spec,
+                spec = spec.statusStyle,
                 u = u,
                 readBattery = readBattery,
                 readSignal = readSignal,
@@ -990,8 +1006,8 @@ private fun IconFxLayer(spec: HomeSpec, u: Float, modifier: Modifier = Modifier)
 
 /** Hora, señal del celular y batería: lo que mostraba la barra de Android. */
 @Composable
-private fun StatusCluster(
-    spec: HomeSpec,
+internal fun StatusCluster(
+    spec: StatusStyle,
     u: Float,
     readBattery: () -> Int,
     readSignal: () -> Int,
