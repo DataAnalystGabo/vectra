@@ -41,7 +41,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-enum class CopilotScreen { Home, Ride, Music, Settings }
+enum class CopilotScreen { Home, Ride, Music, Settings, Brain }
 
 /**
  * El copiloto: voz, audio, Bluetooth, música, navegación y ruta. Vive lo que vive el proceso (que
@@ -62,6 +62,14 @@ class CopilotEngine private constructor(private val app: Context) {
 
     /** Pantalla de Vectra a mostrar. Está acá para que la voz y la ruta puedan cambiarla. */
     val screen = MutableStateFlow(CopilotScreen.Home)
+
+    /** Prototipo del cerebro: recorre los estados solo, sin voz. */
+    val brainDemo = MutableStateFlow(false)
+
+    fun showBrain(demo: Boolean) {
+        brainDemo.value = demo
+        showScreen(CopilotScreen.Brain)
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val handler = Handler(Looper.getMainLooper())

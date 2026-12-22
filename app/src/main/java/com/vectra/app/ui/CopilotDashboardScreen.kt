@@ -114,6 +114,7 @@ fun CopilotDashboardScreen(
     fuel: FuelEstimate = FuelEstimate(0, 0.0),
     onTankFilled: () -> Unit = {},
     onFuelChanged: () -> Unit = {},
+    onOpenBrain: (demo: Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val timeFormatter = remember {
@@ -202,6 +203,17 @@ fun CopilotDashboardScreen(
                     onSaveHome = onSaveHome,
                     onSaveWork = onSaveWork
                 )
+            }
+
+            item(key = "brain") {
+                SectionCard(title = "Prototipo: el cerebro", badgeText = "Prueba", badgePositive = true) {
+                    Text(
+                        text = "Tocar la pantalla: hablar. Deslizar: cambiar de tema. Mantener apretado: volver.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    TextButton(onClick = { onOpenBrain(false) }) { Text("Abrir con la voz real") }
+                    TextButton(onClick = { onOpenBrain(true) }) { Text("Ver todos los estados") }
+                }
             }
 
             if (ridePrefs != null) {

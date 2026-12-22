@@ -29,10 +29,13 @@ import com.vectra.app.admin.MountLockController
 import com.vectra.app.admin.RideLauncherController
 import com.vectra.app.engine.CopilotEngine
 import com.vectra.app.engine.CopilotScreen
+import com.vectra.app.ride.GuidanceParser
 import com.vectra.app.ride.MapsGuidance
 import com.vectra.app.service.CopilotService
 import com.vectra.app.service.WhatsAppListenerService
 import com.vectra.app.ui.BootSplashView
+import com.vectra.app.ui.BrainMood
+import com.vectra.app.ui.BrainScreen
 import com.vectra.app.ui.CopilotDashboardScreen
 import com.vectra.app.ui.CopilotHomeScreen
 import com.vectra.app.ui.MusicPlayerScreen
@@ -381,6 +384,44 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        CopilotScreen.Brain -> {
+                            val demo by engine.brainDemo.collectAsState()
+                            val status = displayedVoiceState.status
+                            // El error se muestra un momento y vuelve al reposo.
+                            var errorShown by remember { mutableStateOf(false) }
+                            LaunchedEffect(status) {
+                                errorShown = status is VoiceRecognitionStatus.Error
+                                if (errorShown) {
+                                    kotlinx.coroutines.delay(ERROR_SHOWN_MS)
+                                    errorShown = false
+                                }
+                            }
+                            val mood = when {
+                                audioState.isSpeaking -> BrainMood.Speaking
+                                status is VoiceRecognitionStatus.Processing -> BrainMood.Thinking
+                                displayedVoiceState.isListening || bluetoothState.isScoConnecting -> BrainMood.Listening
+                                errorShown -> BrainMood.Error
+                                else -> BrainMood.Rest
+                            }
+                            BrainScreen(
+                                mood = mood,
+                                level = { if (audioState.isSpeaking) audioState.speechAmplitude else displayedVoiceState.audioLevel },
+                                caption = when (mood) {
+                                    BrainMood.Rest, BrainMood.Speaking -> ""
+                                    BrainMood.Listening -> displayedVoiceState.partialText.ifBlank { mood.label }
+                                    else -> mood.label
+                                },
+                                moving = rideState.moving,
+                                yielding = GuidanceParser.isNearTurn(guidance?.distanceMeters, rideState.speedKmh),
+                                demo = demo,
+                                onTalk = toggleVoiceListening,
+                                onNext = { engine.music.nextTrack() },
+                                onPrevious = { engine.music.previousTrack() },
+                                onMenu = { engine.screen.value = CopilotScreen.Home },
+                                readBattery = { rideLauncher.batteryPercent() }
+                            )
+                        }
+
                         CopilotScreen.Music -> {
                             val nowPlaying by engine.music.nowPlaying.collectAsState()
                             MusicPlayerScreen(
@@ -517,6 +558,7 @@ class MainActivity : ComponentActivity() {
                                     mountLockStatus = mountLock.status()
                                 },
                                 ridePrefs = engine.prefs,
+                                onOpenBrain = { engine.showBrain(it) },
                                 fuel = rideState.fuel,
                                 onTankFilled = { engine.ride.tankFilled() },
                                 onFuelChanged = { engine.ride.refreshFuel() },
@@ -583,6 +625,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val TAG = "Vectra.Main"
         const val EXTRA_REQUEST_VOICE = "com.vectra.app.REQUEST_VOICE"
+        private const val ERROR_SHOWN_MS = 3_000L
         private const val STOPPED_ONLY_PHRASE = "Disponible con la moto detenida."
     }
 }

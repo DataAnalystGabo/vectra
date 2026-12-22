@@ -70,6 +70,7 @@ class MaintenanceReceiver : BroadcastReceiver() {
         if (intent.hasExtra("speed")) {
             engine.ride.simulate(intent.getFloatExtra("speed", 0f), intent.getIntExtra("seconds", 15).coerceIn(1, 120))
         }
+        if (intent.hasExtra("brain")) engine.showBrain(demo = intent.getStringExtra("brain") == "demo")
         intent.getStringExtra("say")?.let { engine.simulateTranscript(it) }
         val text = intent.getStringExtra("text") ?: return
         engine.allowPromptsWithoutIntercom = true
