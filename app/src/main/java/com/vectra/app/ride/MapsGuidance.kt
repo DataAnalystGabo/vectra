@@ -139,6 +139,12 @@ object MapsGuidance {
         GuidanceLog.write(context, title, text, subText, arrow)
     }
 
+    /** Solo para probar en el banco: textos con la forma de la notificación de Maps. */
+    fun simulate(title: String, text: String, subText: String) {
+        handler.removeCallbacks(endRunnable)
+        _guidance.value = GuidanceParser.parse(title, text, subText).copy(updatedAt = SystemClock.elapsedRealtime())
+    }
+
     /** Maps a veces retira y vuelve a publicar el aviso: se espera antes de darla por terminada. */
     fun onRemoved() {
         handler.removeCallbacks(endRunnable)

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.vectra.app.engine.CopilotEngine
+import com.vectra.app.ride.MapsGuidance
 import com.vectra.app.service.CopilotService
 import com.vectra.app.service.WhatsAppListenerService
 import com.vectra.app.service.WhatsAppMessage
@@ -71,6 +72,10 @@ class MaintenanceReceiver : BroadcastReceiver() {
             engine.ride.simulate(intent.getFloatExtra("speed", 0f), intent.getIntExtra("seconds", 15).coerceIn(1, 120))
         }
         if (intent.hasExtra("brain")) engine.showBrain(demo = intent.getStringExtra("brain") == "demo")
+        // "350 m|Av. del Libertador|12 min · 8,4 km"; vacío la termina.
+        intent.getStringExtra("guide")?.split("|")?.let { parts ->
+            if (parts.size < 3) MapsGuidance.onRemoved() else MapsGuidance.simulate(parts[0], parts[1], parts[2])
+        }
         intent.getStringExtra("say")?.let { engine.simulateTranscript(it) }
         val text = intent.getStringExtra("text") ?: return
         engine.allowPromptsWithoutIntercom = true

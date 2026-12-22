@@ -114,7 +114,7 @@ fun CopilotDashboardScreen(
     fuel: FuelEstimate = FuelEstimate(0, 0.0),
     onTankFilled: () -> Unit = {},
     onFuelChanged: () -> Unit = {},
-    onOpenBrain: (demo: Boolean) -> Unit = {},
+    onShowMoods: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val timeFormatter = remember {
@@ -206,13 +206,12 @@ fun CopilotDashboardScreen(
             }
 
             item(key = "brain") {
-                SectionCard(title = "Prototipo: el cerebro", badgeText = "Prueba", badgePositive = true) {
+                SectionCard(title = "Pantalla principal", badgeText = "Sin botones", badgePositive = true) {
                     Text(
-                        text = "Tocar la pantalla: hablar. Deslizar: cambiar de tema. Mantener apretado: volver.",
+                        text = "Tocar: hablar o cortar. Deslizar: cambiar de tema. Mantener apretado: menú, con la moto detenida.",
                         style = MaterialTheme.typography.bodySmall
                     )
-                    TextButton(onClick = { onOpenBrain(false) }) { Text("Abrir con la voz real") }
-                    TextButton(onClick = { onOpenBrain(true) }) { Text("Ver todos los estados") }
+                    TextButton(onClick = onShowMoods) { Text("Ver los estados del cerebro") }
                 }
             }
 
@@ -899,7 +898,7 @@ private fun RideSection(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "Al navegar, pasar solo de Maps al tablero de Vectra",
+                text = "Al navegar, volver solo de Maps a Vectra",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f)
             )

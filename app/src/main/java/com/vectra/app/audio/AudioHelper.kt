@@ -1796,7 +1796,7 @@ class AudioHelper(
             "No te escuché. ¿Cuál elegís? Decí uno, dos o tres.",
             "No te entendí. ¿Cuál elegís? Decí uno, dos o tres.",
             "No pude entenderte. Cancelo la búsqueda.",
-            "Tablero.",
+            "Listo.",
             "Navegación terminada.",
             "No tenés mensajes nuevos.",
             "Enviado.",

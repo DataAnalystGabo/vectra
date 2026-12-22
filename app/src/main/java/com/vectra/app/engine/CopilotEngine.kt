@@ -41,7 +41,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-enum class CopilotScreen { Home, Ride, Music, Settings, Brain }
+enum class CopilotScreen { Home, Settings }
 
 /**
  * El copiloto: voz, audio, Bluetooth, música, navegación y ruta. Vive lo que vive el proceso (que
@@ -63,12 +63,12 @@ class CopilotEngine private constructor(private val app: Context) {
     /** Pantalla de Vectra a mostrar. Está acá para que la voz y la ruta puedan cambiarla. */
     val screen = MutableStateFlow(CopilotScreen.Home)
 
-    /** Prototipo del cerebro: recorre los estados solo, sin voz. */
+    /** Muestra de los estados del cerebro, sin voz. */
     val brainDemo = MutableStateFlow(false)
 
     fun showBrain(demo: Boolean) {
         brainDemo.value = demo
-        showScreen(CopilotScreen.Brain)
+        showScreen(CopilotScreen.Home)
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -94,7 +94,7 @@ class CopilotEngine private constructor(private val app: Context) {
     var allowPromptsWithoutIntercom = false
 
     private val rideActions = object : RideActions {
-        override fun showDashboard() = showScreen(CopilotScreen.Ride)
+        override fun showDashboard() = showScreen(CopilotScreen.Home)
 
         override fun endNavigation(): Boolean =
             MapsGuidance.guidance.value != null && MapsGuidance.exit()
@@ -192,17 +192,15 @@ class CopilotEngine private constructor(private val app: Context) {
         scope.launch {
             MapsGuidance.guidance.map { it != null }.distinctUntilChanged().collectLatest { navigating ->
                 if (!navigating || !prefs.autoDashboard) return@collectLatest
-                // Un momento para ver la ruta elegida en Maps; después sigue el tablero.
+                // Un momento para ver la ruta elegida en Maps; después sigue Vectra.
                 delay(SHOW_ROUTE_MS)
-                showScreen(CopilotScreen.Ride)
+                showScreen(CopilotScreen.Home)
             }
         }
         scope.launch {
             ride.state.map { it.moving }.distinctUntilChanged().collect { moving ->
-                // Al arrancar, el tablero. Solo cambia la pantalla de Vectra: si está Maps, no lo tapa.
-                if (moving && (screen.value == CopilotScreen.Home || screen.value == CopilotScreen.Settings)) {
-                    screen.value = CopilotScreen.Ride
-                }
+                // Andando no hay Configuración. Solo cambia la pantalla de Vectra: si está Maps, no lo tapa.
+                if (moving) screen.value = CopilotScreen.Home
             }
         }
         scope.launch {

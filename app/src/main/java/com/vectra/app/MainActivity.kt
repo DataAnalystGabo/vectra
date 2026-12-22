@@ -29,17 +29,14 @@ import com.vectra.app.admin.MountLockController
 import com.vectra.app.admin.RideLauncherController
 import com.vectra.app.engine.CopilotEngine
 import com.vectra.app.engine.CopilotScreen
-import com.vectra.app.ride.GuidanceParser
 import com.vectra.app.ride.MapsGuidance
 import com.vectra.app.service.CopilotService
 import com.vectra.app.service.WhatsAppListenerService
 import com.vectra.app.ui.BootSplashView
 import com.vectra.app.ui.BrainMood
-import com.vectra.app.ui.BrainScreen
 import com.vectra.app.ui.CopilotDashboardScreen
-import com.vectra.app.ui.CopilotHomeScreen
-import com.vectra.app.ui.MusicPlayerScreen
-import com.vectra.app.ui.RideScreen
+import com.vectra.app.ui.MainScreen
+import com.vectra.app.ui.MenuEntry
 import com.vectra.app.ui.theme.VectraTheme
 import com.vectra.app.util.PermissionUtils
 import com.vectra.app.voice.VoiceRecognitionStatus
@@ -205,6 +202,9 @@ class MainActivity : ComponentActivity() {
 
                 // En modo tablero, "atrás" en la pantalla principal no cierra Vectra.
                 BackHandler(enabled = currentScreen == CopilotScreen.Home && kioskEnabled) {}
+                var menuOpen by remember { mutableStateOf(false) }
+                LaunchedEffect(rideState.moving) { if (rideState.moving) menuOpen = false }
+                BackHandler(enabled = menuOpen) { menuOpen = false }
                 BackHandler(enabled = currentScreen != CopilotScreen.Home) {
                     engine.screen.value = CopilotScreen.Home
                 }
@@ -241,7 +241,6 @@ class MainActivity : ComponentActivity() {
                 val voiceState by engine.voice.state.collectAsState()
                 val voskModelState by engine.voskModel.state.collectAsState()
                 val voskLiveState by engine.vosk.liveState.collectAsState()
-                val isMusicPlaying by engine.music.isMusicPlaying.collectAsState()
                 val lastCommandExecution by engine.router.lastExecution.collectAsState()
                 val whatsAppState by WhatsAppListenerService.state.collectAsState()
                 val voiceTriggerToken by externalVoiceTrigger.collectAsState()
@@ -319,72 +318,9 @@ class MainActivity : ComponentActivity() {
                 ) { screen ->
                     when (screen) {
                         CopilotScreen.Home -> {
-                            CopilotHomeScreen(
-                                voiceState = displayedVoiceState,
-                                audioState = audioState,
-                                bluetoothState = bluetoothState,
-                                voskModelState = voskModelState,
-                                voskEngineState = voskLiveState.engineState,
-                                isMusicPlaying = isMusicPlaying,
-                                onWaveClick = {
-                                    toggleVoiceListening()
-                                },
-                                onOpenSettings = {
-                                    if (rideState.moving) {
-                                        engine.say(STOPPED_ONLY_PHRASE)
-                                    } else {
-                                        engine.audio.ensureEngineLoaded()
-                                        engine.screen.value = CopilotScreen.Settings
-                                    }
-                                },
-                                dockApps = rideLauncher.dockApps(),
-                                onLaunchApp = {
-                                    // La música se maneja desde el reproductor propio; la app
-                                    // real solo se abre si el usuario lo pide desde ahí.
-                                    if (it.packageName == RideLauncherController.PKG_MUSIC) {
-                                        engine.music.refreshSessionMonitoring()
-                                        engine.screen.value = CopilotScreen.Music
-                                    } else if (it.packageName == RideLauncherController.PKG_MAPS) {
-                                        // Navegando, el mapa se abre desde el tablero.
-                                        if (guidance != null) {
-                                            engine.screen.value = CopilotScreen.Ride
-                                        } else {
-                                            rideLauncher.launch(it.packageName)
-                                        }
-                                    } else if (rideState.moving) {
-                                        engine.say(STOPPED_ONLY_PHRASE)
-                                    } else {
-                                        rideLauncher.launch(it.packageName)
-                                    }
-                                },
-                                readBattery = { rideLauncher.batteryPercent() },
-                                readSignal = { rideLauncher.signalLevel() },
-                                readBrightness = { rideLauncher.brightnessPercent() },
-                                onStepBrightness = { rideLauncher.stepBrightness(it) },
-                                onOpenRide = { engine.screen.value = CopilotScreen.Ride }
-                            )
-                        }
-
-                        CopilotScreen.Ride -> {
-                            RideScreen(
-                                ride = rideState,
-                                guidance = guidance,
-                                unreadMessages = whatsAppState.unread.size,
-                                voiceActive = displayedVoiceState.isListening || audioState.isSpeaking ||
-                                    bluetoothState.isScoConnecting,
-                                onVoice = toggleVoiceListening,
-                                onMap = { rideLauncher.launch(RideLauncherController.PKG_MAPS) },
-                                onMusic = {
-                                    engine.music.refreshSessionMonitoring()
-                                    engine.screen.value = CopilotScreen.Music
-                                },
-                                onMenu = { engine.screen.value = CopilotScreen.Home },
-                                readBattery = { rideLauncher.batteryPercent() },
-                                readSignal = { rideLauncher.signalLevel() }
-                            )
-                        }
-
-                        CopilotScreen.Brain -> {
+                            val nowPlaying by engine.music.nowPlaying.collectAsState()
+                            val choices by engine.router.choices.collectAsState()
+                            val interacting by engine.ducking.interacting.collectAsState()
                             val demo by engine.brainDemo.collectAsState()
                             val status = displayedVoiceState.status
                             // El error se muestra un momento y vuelve al reposo.
@@ -396,14 +332,28 @@ class MainActivity : ComponentActivity() {
                                     errorShown = false
                                 }
                             }
+                            val hearing = displayedVoiceState.isListening || bluetoothState.isScoConnecting
+                            // Turno abierto en el que nadie habla (por ejemplo, buscando en Maps). Con una
+                            // espera, para no mostrarlo en las pausas entre una frase y otra.
+                            val waiting = interacting && !audioState.isSpeaking && !hearing
+                            var busy by remember { mutableStateOf(false) }
+                            LaunchedEffect(waiting) {
+                                if (waiting) kotlinx.coroutines.delay(BUSY_AFTER_MS)
+                                busy = waiting
+                            }
                             val mood = when {
                                 audioState.isSpeaking -> BrainMood.Speaking
                                 status is VoiceRecognitionStatus.Processing -> BrainMood.Thinking
-                                displayedVoiceState.isListening || bluetoothState.isScoConnecting -> BrainMood.Listening
+                                hearing -> BrainMood.Listening
                                 errorShown -> BrainMood.Error
+                                busy && waiting -> BrainMood.Thinking
                                 else -> BrainMood.Rest
                             }
-                            BrainScreen(
+                            fun open(packageName: String): () -> Unit = {
+                                menuOpen = false
+                                if (!rideLauncher.launch(packageName)) engine.say("Esa aplicación no está instalada.")
+                            }
+                            MainScreen(
                                 mood = mood,
                                 level = { if (audioState.isSpeaking) audioState.speechAmplitude else displayedVoiceState.audioLevel },
                                 caption = when (mood) {
@@ -411,37 +361,39 @@ class MainActivity : ComponentActivity() {
                                     BrainMood.Listening -> displayedVoiceState.partialText.ifBlank { mood.label }
                                     else -> mood.label
                                 },
-                                moving = rideState.moving,
-                                yielding = GuidanceParser.isNearTurn(guidance?.distanceMeters, rideState.speedKmh),
-                                demo = demo,
-                                onTalk = toggleVoiceListening,
-                                onNext = { engine.music.nextTrack() },
-                                onPrevious = { engine.music.previousTrack() },
-                                onMenu = { engine.screen.value = CopilotScreen.Home },
-                                readBattery = { rideLauncher.batteryPercent() }
-                            )
-                        }
-
-                        CopilotScreen.Music -> {
-                            val nowPlaying by engine.music.nowPlaying.collectAsState()
-                            MusicPlayerScreen(
+                                ride = rideState,
+                                guidance = guidance,
                                 nowPlaying = nowPlaying,
-                                onBack = {
-                                    // Andando se vuelve al tablero; detenido, al menú.
-                                    engine.screen.value =
-                                        if (rideState.moving || guidance != null) CopilotScreen.Ride else CopilotScreen.Home
+                                choices = choices,
+                                helmetConnected = bluetoothState.isIntercomConnected,
+                                demo = demo,
+                                menuOpen = menuOpen && !rideState.moving,
+                                menu = listOf(
+                                    MenuEntry("Mapa", open(RideLauncherController.PKG_MAPS)),
+                                    MenuEntry("Música", open(RideLauncherController.PKG_MUSIC)),
+                                    MenuEntry("WhatsApp", open(RideLauncherController.PKG_WHATSAPP)),
+                                    MenuEntry("Teléfono", open(RideLauncherController.PKG_DIALER)),
+                                    MenuEntry("Configuración") {
+                                        menuOpen = false
+                                        engine.audio.ensureEngineLoaded()
+                                        engine.screen.value = CopilotScreen.Settings
+                                    },
+                                    MenuEntry("Cerrar") { menuOpen = false }
+                                ),
+                                onTalk = {
+                                    if (demo) engine.brainDemo.value = false else toggleVoiceListening()
                                 },
-                                canType = !rideState.moving,
-                                onTypingBlocked = { engine.say(STOPPED_ONLY_PHRASE) },
-                                onPlayPause = { engine.music.togglePlayPause() },
                                 onNext = { engine.music.nextTrack() },
                                 onPrevious = { engine.music.previousTrack() },
-                                onSeek = { engine.music.seekTo(it) },
-                                onExtra = { engine.music.runExtra(it) },
-                                onSearch = { engine.music.playFromSearch(it) },
-                                onOpenApp = { engine.music.openPlayerApp() },
+                                onOpenMenu = {
+                                    engine.brainDemo.value = false
+                                    if (rideState.moving) engine.say(STOPPED_ONLY_PHRASE) else menuOpen = true
+                                },
+                                onCloseMenu = { menuOpen = false },
+                                onChoicesExpired = { engine.router.hideChoices() },
                                 readBattery = { rideLauncher.batteryPercent() },
-                                readSignal = { rideLauncher.signalLevel() }
+                                readBrightness = { rideLauncher.brightnessPercent() },
+                                onStepBrightness = { rideLauncher.stepBrightness(it) }
                             )
                         }
 
@@ -558,7 +510,7 @@ class MainActivity : ComponentActivity() {
                                     mountLockStatus = mountLock.status()
                                 },
                                 ridePrefs = engine.prefs,
-                                onOpenBrain = { engine.showBrain(it) },
+                                onShowMoods = { engine.showBrain(demo = true) },
                                 fuel = rideState.fuel,
                                 onTankFilled = { engine.ride.tankFilled() },
                                 onFuelChanged = { engine.ride.refreshFuel() },
@@ -626,6 +578,7 @@ class MainActivity : ComponentActivity() {
         private const val TAG = "Vectra.Main"
         const val EXTRA_REQUEST_VOICE = "com.vectra.app.REQUEST_VOICE"
         private const val ERROR_SHOWN_MS = 3_000L
+        private const val BUSY_AFTER_MS = 900L
         private const val STOPPED_ONLY_PHRASE = "Disponible con la moto detenida."
     }
 }

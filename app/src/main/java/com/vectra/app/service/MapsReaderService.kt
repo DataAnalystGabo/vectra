@@ -24,6 +24,12 @@ data class MapsResult(val name: String, val distance: String, val status: String
 
     fun meters(): Int? = com.vectra.app.ride.GuidanceParser.meters(distance)
 
+    /** "FARMA24 · 1,4 km", para mostrar. */
+    fun short(): String {
+        val meters = meters() ?: return name
+        return name + if (meters < 1000) " · $meters m" else " · ${"%.1f".format(meters / 1000f).replace('.', ',')} km"
+    }
+
     /** "FARMA24, a 1,4 kilómetros, abierto las 24 horas." */
     fun spoken(): String {
         // Maps escribe "1.4 km", pero también "450.0 metros" cuando queda a menos de un kilómetro.

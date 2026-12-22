@@ -24,7 +24,7 @@ sealed interface CopilotCommand {
     /** Buscar lugares cercanos, leer los primeros y dejar elegir uno por voz. */
     data class SearchNearby(val label: String, val plural: String, val amenity: String, val query: String) : CopilotCommand
     data object OpenMaps : CopilotCommand
-    /** Volver al tablero de ruta de Vectra. */
+    /** Volver de Maps a Vectra. */
     data object ShowDashboard : CopilotCommand
     data object EndNavigation : CopilotCommand
     /** "¿Cuánto falta?" */
@@ -637,8 +637,21 @@ class VoiceCommandRouter(
         val onPick: (index: Int, inSco: Boolean, finishSession: (MusicReturn, () -> Unit) -> Unit) -> Unit
     )
 
+    private val _choices = MutableStateFlow<List<String>>(emptyList())
+    /** Las opciones que se acaban de leer, para mostrarlas numeradas mientras se espera la respuesta. */
+    val choices: StateFlow<List<String>> = _choices.asStateFlow()
+
+    /** Quita las opciones de la pantalla; no cancela la pregunta. */
+    fun hideChoices() {
+        _choices.value = emptyList()
+    }
+
     @Volatile
     private var pendingChoices: PendingChoice? = null
+        set(value) {
+            field = value
+            hideChoices()
+        }
     private var pendingChoicesAt = 0L
     private var pendingChoiceRetries = 0
 
@@ -718,7 +731,7 @@ class VoiceCommandRouter(
         }
 
         when (command) {
-            CopilotCommand.ShowDashboard -> playFeedback("Tablero.", inActiveScoSession) {
+            CopilotCommand.ShowDashboard -> playFeedback("Listo.", inActiveScoSession) {
                 finishSession(MusicReturn.RESUME) { rideActions?.showDashboard() }
             }
             CopilotCommand.EndNavigation -> {
@@ -1140,10 +1153,16 @@ class VoiceCommandRouter(
                         Log.w(TAG, "No se pudo leer la lista de Maps; se usa la búsqueda abierta.")
                         searchWithOpenData(command, title, inActiveScoSession, finishSession, onListenAgain)
                     } else {
-                        offerChoices(title, results.map { it.spoken() }, inActiveScoSession, finishSession, onListenAgain) { index, inSco, finish ->
+                        // Las opciones se eligen mirando a Vectra; Maps vuelve al frente para tocar la elegida.
+                        rideActions?.showDashboard()
+                        offerChoices(
+                            title, results.map { it.spoken() }, inActiveScoSession, finishSession, onListenAgain,
+                            shown = results.map { it.short() }
+                        ) { index, inSco, finish ->
                             val picked = results[index]
                             playFeedback(NAV_STARTING_PHRASE, inSco) {
                                 finish(MusicReturn.RESUME) {
+                                    mapsController?.openMaps()
                                     reader.startNavigation(picked.name) { ok ->
                                         _lastExecution.value = CommandExecutionFeedback(
                                             "Navegar",
@@ -1193,7 +1212,8 @@ class VoiceCommandRouter(
                     places.map { "${it.name}, a ${it.spokenDistance()}." },
                     inActiveScoSession,
                     finishSession,
-                    onListenAgain
+                    onListenAgain,
+                    shown = places.map { it.name }
                 ) { index, inSco, finish ->
                     val place = places[index]
                     launchNavigation(place.name, "${place.lat},${place.lon}", inSco, finish)
@@ -1209,6 +1229,8 @@ class VoiceCommandRouter(
         inActiveScoSession: Boolean,
         finishSession: (MusicReturn, () -> Unit) -> Unit,
         onListenAgain: () -> Unit,
+        /** Cómo se ven en pantalla; vacío para no mostrarlas (los mensajes van solo por voz). */
+        shown: List<String> = emptyList(),
         onPick: (index: Int, inSco: Boolean, finishSession: (MusicReturn, () -> Unit) -> Unit) -> Unit
     ) {
         val numbers = listOf("Uno", "Dos", "Tres")
@@ -1222,6 +1244,7 @@ class VoiceCommandRouter(
             else -> "Decí uno, dos o tres."
         }
         pendingChoices = PendingChoice(count, "¿Cuál elegís? $hint", onPick = onPick)
+        _choices.value = shown.take(numbers.size)
         pendingChoicesAt = System.currentTimeMillis()
         pendingChoiceRetries = 0
         val started = audioHelper.speak(spoken, useCommunicationChannel = inActiveScoSession) {

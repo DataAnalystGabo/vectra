@@ -9,6 +9,9 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Cómo vuelve la música al terminar un turno de voz. */
 enum class MusicReturn {
@@ -43,7 +46,15 @@ class AudioDuckingController(context: Context) {
     private val lock = Any()
 
     private var hasFocus: Boolean = false
+    private val _interacting = MutableStateFlow(false)
+    /** Hay un turno de voz en curso, para mostrarlo en pantalla. */
+    val interacting: StateFlow<Boolean> = _interacting.asStateFlow()
+
     private var interactionSessionActive: Boolean = false
+        set(value) {
+            field = value
+            _interacting.value = value
+        }
     private var musicWasActiveAtStart: Boolean = false
     private var isReleased: Boolean = false
     private var hasFadeFocus: Boolean = false

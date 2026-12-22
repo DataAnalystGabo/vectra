@@ -5,45 +5,25 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.imageResource
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import com.vectra.app.R
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.exp
-import kotlinx.coroutines.delay
 
 /** Qué está haciendo el copiloto. Cada estado se tiene que reconocer de reojo. */
 enum class BrainMood(val label: String) {
@@ -228,10 +208,8 @@ private fun ShaderBrain(
             val settled = anim.step(look, currentLevel(), dt, frozen = freeze)
             quietFor += dt
             frame++
-            when {
-                // Un cuadro fijo: cero consumo y nada que atraiga la vista.
-                freeze && settled && anim.spin < 0.01f -> return@LaunchedEffect
-            }
+            // Un cuadro fijo: cero consumo y nada que atraiga la vista.
+            if (freeze && settled && anim.spin < 0.01f) return@LaunchedEffect
         }
     }
 
@@ -280,120 +258,6 @@ private class BrainAnimation {
     }
 }
 
-/**
- * Prototipo de la pantalla única. Sin botones a la vista: tocar es hablar (o cortar), deslizar
- * cambia de tema y mantener apretado vuelve al menú.
- */
-@Composable
-fun BrainScreen(
-    mood: BrainMood,
-    level: () -> Float,
-    caption: String,
-    moving: Boolean,
-    /** Giro inminente: el cerebro se achica y se atenúa para dejar lugar a la maniobra. */
-    yielding: Boolean,
-    demo: Boolean,
-    onTalk: () -> Unit,
-    onNext: () -> Unit,
-    onPrevious: () -> Unit,
-    onMenu: () -> Unit,
-    modifier: Modifier = Modifier,
-    readBattery: () -> Int = { -1 }
-) {
-    var demoStep by remember { mutableIntStateOf(0) }
-    var time by remember { mutableStateOf("") }
-    var battery by remember { mutableIntStateOf(readBattery()) }
-    LaunchedEffect(Unit) {
-        val format = SimpleDateFormat("HH:mm", Locale.getDefault())
-        while (true) {
-            time = format.format(Date())
-            battery = readBattery()
-            delay(15_000)
-        }
-    }
-    LaunchedEffect(demo) {
-        while (demo) {
-            delay(DEMO_STEP_MS)
-            demoStep++
-        }
-    }
-    val moods = BrainMood.entries
-    val demoIndex = demoStep % (moods.size + 1)
-    val shownMood = if (demo) moods.getOrElse(demoIndex) { BrainMood.Rest } else mood
-    val shownYield = if (demo) demoIndex == moods.size else yielding
-    val shownCaption = if (!demo) caption else if (shownYield) "Giro cerca" else shownMood.label
-    // En la muestra no hay voz: se imita su ritmo.
-    val shownLevel: () -> Float = if (demo) ::fakeVoice else level
-
-    val talk by rememberUpdatedState(onTalk)
-    val menu by rememberUpdatedState(onMenu)
-    val next by rememberUpdatedState(onNext)
-    val previous by rememberUpdatedState(onPrevious)
-
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .pointerInput(Unit) { detectTapGestures(onTap = { talk() }, onLongPress = { menu() }) }
-            .pointerInput(Unit) {
-                var dragged = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = { dragged = 0f },
-                    onDragEnd = {
-                        // Deslizamiento largo: un roce del guante no cambia de tema.
-                        if (abs(dragged) > size.width * 0.25f) if (dragged < 0) next() else previous()
-                    }
-                ) { _, amount -> dragged += amount }
-            }
-    ) {
-        val landscape = maxWidth > maxHeight
-        val density = LocalDensity.current
-        val u = with(density) { (minOf(constraints.maxWidth, constraints.maxHeight) / 720f).toDp() }
-        val shrink by androidx.compose.animation.core.animateFloatAsState(
-            if (shownYield) 1f else 0f, androidx.compose.animation.core.tween(500), label = "ceder"
-        )
-        BrainView(
-            mood = shownMood, level = shownLevel, upright = landscape, still = moving,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .then(if (landscape) Modifier.size(u * 729f, u * 720f) else Modifier.size(u * 720f, u * 814f))
-                .graphicsLayer {
-                    scaleX = 1f - 0.45f * shrink
-                    scaleY = 1f - 0.45f * shrink
-                    alpha = 1f - 0.55f * shrink
-                }
-        )
-
-        val side = u * 80f
-        val textColor = Color(0xFFD5DEE6)
-        val font = with(density) { (u * 34f).toSp() }
-        Text(time, color = textColor, fontSize = font, modifier = Modifier.align(Alignment.TopStart).padding(start = side, top = u * 60f))
-        if (battery >= 0) {
-            Text("$battery%", color = textColor, fontSize = font, modifier = Modifier.align(Alignment.TopEnd).padding(end = side, top = u * 60f))
-        }
-        Box(
-            modifier = if (landscape) {
-                Modifier.align(Alignment.CenterEnd).padding(end = side).width(u * 400f)
-            } else {
-                Modifier.align(Alignment.BottomCenter).padding(bottom = u * 200f).width(u * 600f)
-            },
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                shownCaption, color = Color.White, fontSize = with(density) { (u * 44f).toSp() }, maxLines = 2,
-                lineHeight = with(density) { (u * 54f).toSp() },
-                textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-private fun fakeVoice(): Float {
-    val t = (System.nanoTime() / 1_000_000L % 100_000L) / 1000f
-    val syllable = abs(kotlin.math.sin(t * 8.3f)) * (0.6f + 0.4f * kotlin.math.sin(t * 2.9f))
-    return if (kotlin.math.sin(t * 1.3f) > -0.6f) syllable.coerceIn(0f, 1f) else 0f
-}
-
 /** Lo que acelera el giro con la voz al máximo, en radianes por segundo. */
 private const val VOICE_SPIN = 4.5f
 /** Diez vueltas: todas las cintas (a 1, 1,4 y 0,6 veces) cierran justo ahí y no se nota el corte. */
@@ -402,4 +266,3 @@ private const val PHASE_WRAP = (10 * 2 * Math.PI).toFloat()
 private const val SPIN_UP = 6f
 private const val SPIN_DOWN = 1.6f
 private const val BREATHE_S = 12f
-private const val DEMO_STEP_MS = 5_000L
