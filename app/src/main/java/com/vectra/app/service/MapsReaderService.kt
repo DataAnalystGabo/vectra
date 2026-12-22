@@ -22,6 +22,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 /** Un resultado de la lista de Google Maps, tal como se lee en pantalla. */
 data class MapsResult(val name: String, val distance: String, val status: String?, val address: String?) {
 
+    fun meters(): Int? = com.vectra.app.ride.GuidanceParser.meters(distance)
+
     /** "FARMA24, a 1,4 kilómetros, abierto las 24 horas." */
     fun spoken(): String {
         // Maps escribe "1.4 km", pero también "450.0 metros" cuando queda a menos de un kilómetro.

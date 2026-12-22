@@ -1795,7 +1795,14 @@ class AudioHelper(
             "No pude buscar.",
             "No te escuché. ¿Cuál elegís? Decí uno, dos o tres.",
             "No te entendí. ¿Cuál elegís? Decí uno, dos o tres.",
-            "No pude entenderte. Cancelo la búsqueda."
+            "No pude entenderte. Cancelo la búsqueda.",
+            "Tablero.",
+            "Navegación terminada.",
+            "No tenés mensajes nuevos.",
+            "Enviado.",
+            "Bueno.",
+            "Lo dejo para después.",
+            "Disponible con la moto detenida."
         )
 
         const val DEFAULT_SAMPLE_PHRASE =

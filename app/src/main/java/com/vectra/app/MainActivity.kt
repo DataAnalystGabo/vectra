@@ -25,55 +25,30 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.vectra.app.audio.AudioDuckingController
-import com.vectra.app.audio.AudioHelper
-import com.vectra.app.audio.BluetoothAudioHelper
-import com.vectra.app.media.MapsNavigationHelper
 import com.vectra.app.admin.MountLockController
 import com.vectra.app.admin.RideLauncherController
-import com.vectra.app.media.MusicControllerHelper
+import com.vectra.app.engine.CopilotEngine
+import com.vectra.app.engine.CopilotScreen
+import com.vectra.app.ride.MapsGuidance
 import com.vectra.app.service.CopilotService
 import com.vectra.app.service.WhatsAppListenerService
 import com.vectra.app.ui.BootSplashView
 import com.vectra.app.ui.CopilotDashboardScreen
 import com.vectra.app.ui.CopilotHomeScreen
 import com.vectra.app.ui.MusicPlayerScreen
+import com.vectra.app.ui.RideScreen
 import com.vectra.app.ui.theme.VectraTheme
 import com.vectra.app.util.PermissionUtils
-import com.vectra.app.voice.VoiceCommandHelper
-import com.vectra.app.voice.VoiceCommandRouter
 import com.vectra.app.voice.VoiceRecognitionStatus
-import com.vectra.app.voice.VoskAudioInputMode
-import com.vectra.app.voice.VoskModelManager
-import com.vectra.app.voice.VoskModelState
-import com.vectra.app.voice.VoskWakeWordEngine
 import kotlinx.coroutines.flow.MutableStateFlow
-import java.util.concurrent.atomic.AtomicBoolean
 
-private enum class CopilotScreen {
-    Home,
-    Music,
-    Settings
-}
-
+/** Pantalla de Vectra. Solo muestra: el copiloto vive en [CopilotEngine]. */
 class MainActivity : ComponentActivity() {
 
-    private lateinit var audioDuckingController: AudioDuckingController
-    private lateinit var audioHelper: AudioHelper
-    private lateinit var bluetoothAudioHelper: BluetoothAudioHelper
-    private lateinit var musicControllerHelper: MusicControllerHelper
-    private lateinit var mapsNavigationHelper: MapsNavigationHelper
-    private lateinit var rideLauncher: RideLauncherController
-    private lateinit var voiceCommandRouter: VoiceCommandRouter
-    private lateinit var voiceCommandHelper: VoiceCommandHelper
-    private lateinit var voskModelManager: VoskModelManager
-    private lateinit var voskWakeWordEngine: VoskWakeWordEngine
+    private lateinit var engine: CopilotEngine
+    private val rideLauncher: RideLauncherController get() = engine.launcher
 
     private val externalVoiceTrigger = MutableStateFlow(0L)
-    private val continuousLoopIsRetryTurn = AtomicBoolean(false)
-
-    @Volatile
-    private var useFastVoskOnIntercomFlag: Boolean = true
 
     // El servicio en primer plano (tipo micrófono) es lo que permite grabar con el teléfono
     // bloqueado; lo arrancamos solo una vez por pantalla para respetar si el usuario lo detiene.
@@ -124,7 +99,7 @@ class MainActivity : ComponentActivity() {
     /** En modo tablero Vectra ocupa toda la pantalla: sin barra de estado ni botones de Android. */
     private fun applyImmersive() {
         val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
-        val kiosk = ::rideLauncher.isInitialized && rideLauncher.isDeviceOwner() && rideLauncher.isKioskEnabled()
+        val kiosk = ::engine.isInitialized && rideLauncher.isDeviceOwner() && rideLauncher.isKioskEnabled()
         if (kiosk) {
             // Sin barras "de paso": si un deslizamiento las trae, Android avisa y se vuelven a
             // ocultar enseguida. Así no queda a la vista el botón Atrás.
@@ -149,7 +124,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && ::rideLauncher.isInitialized) {
+        if (hasFocus && ::engine.isInitialized) {
             rideLauncher.applyKiosk(this)
             applyImmersive()
         }
@@ -160,20 +135,8 @@ class MainActivity : ComponentActivity() {
         val startedAt = android.os.SystemClock.elapsedRealtime()
         fun mark(step: String) =
             Log.i("Vectra.Startup", "$step a los ${android.os.SystemClock.elapsedRealtime() - startedAt} ms")
-        val appPrefs = applicationContext.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        useFastVoskOnIntercomFlag = appPrefs.getBoolean(PREF_FAST_VOSK_SCO, true)
-
-        audioDuckingController = AudioDuckingController(applicationContext)
-        rideLauncher = RideLauncherController(applicationContext)
+        engine = CopilotEngine.get(this)
         applyImmersive()
-        audioHelper = AudioHelper(
-            context = applicationContext,
-            lazyEngine = rideLauncher.isDeviceOwner(),
-            externalDuckingController = audioDuckingController
-        )
-        bluetoothAudioHelper = BluetoothAudioHelper(applicationContext)
-        musicControllerHelper = MusicControllerHelper(applicationContext)
-        mapsNavigationHelper = MapsNavigationHelper(applicationContext)
         // Equipo dedicado: Vectra es la pantalla de inicio, se ocultan las apps que sobran
         // y el servicio arranca solo.
         if (rideLauncher.isDeviceOwner()) {
@@ -190,73 +153,6 @@ class MainActivity : ComponentActivity() {
             }
         }
         mark("ayudantes de audio y equipo listos")
-        voiceCommandRouter = VoiceCommandRouter(
-            musicController = musicControllerHelper,
-            audioHelper = audioHelper,
-            duckingController = audioDuckingController,
-            mapsController = mapsNavigationHelper,
-            placesFinder = com.vectra.app.media.NearbyPlacesFinder(applicationContext)
-        )
-        voiceCommandHelper = VoiceCommandHelper(
-            context = applicationContext,
-            prewarmRecognizer = !rideLauncher.isDeviceOwner(),
-            onWakeWordDetected = {
-                val usingSco = bluetoothAudioHelper.state.value.isScoActive
-                audioDuckingController.beginInteraction()
-                audioHelper.speak("Te escucho.", useCommunicationChannel = usingSco)
-            },
-            onReadyForSpeech = {
-                if (!audioHelper.state.value.isReady) {
-                    bluetoothAudioHelper.playReadyBeep()
-                } else if (!bluetoothAudioHelper.state.value.isScoActive) {
-                    audioDuckingController.beginInteraction()
-                }
-            },
-            onCommandCandidatesRecognized = { candidates ->
-                val inSco = bluetoothAudioHelper.state.value.isScoActive
-                voiceCommandRouter.handleTranscriptCandidates(
-                    candidates = candidates,
-                    inActiveScoSession = inSco,
-                    onCloseScoSession = { afterA2dp -> finishScoTurn(afterA2dp) },
-                    onListenAgain = { voiceCommandHelper.startListening() }
-                )
-            },
-            onActiveSessionEndedWithoutResult = {
-                endTurnWithoutCommand()
-            }
-        )
-        // Sin palabra de activación: el reconocedor del sistema nunca queda escuchando en espera.
-        voiceCommandHelper.setStandbyPaused(true)
-        voskModelManager = VoskModelManager(applicationContext)
-        voskWakeWordEngine = VoskWakeWordEngine(
-            context = applicationContext,
-            onWakeWordActivated = { inputMode ->
-                continuousLoopIsRetryTurn.set(false)
-                val usingSco = (inputMode == VoskAudioInputMode.BLUETOOTH_SCO) &&
-                    bluetoothAudioHelper.state.value.isScoActive
-                if (usingSco) {
-                    // Promovemos standby SCO a conversación activa en 0 ms
-                    bluetoothAudioHelper.openIntercomMic(isPassiveStandby = false) {}
-                }
-                audioDuckingController.beginInteraction()
-                audioHelper.speak("Te escucho.", useCommunicationChannel = usingSco)
-            },
-            onCommandCaptured = { commandText, inputMode ->
-                val isRetry = continuousLoopIsRetryTurn.getAndSet(false)
-                val inSco = (inputMode == VoskAudioInputMode.BLUETOOTH_SCO) &&
-                    bluetoothAudioHelper.state.value.isScoActive
-                routeCapturedVoskCommand(
-                    commandText = commandText,
-                    inSco = inSco,
-                    allowRetry = !isRetry
-                )
-            },
-            onCommandCancelled = {
-                continuousLoopIsRetryTurn.set(false)
-                endTurnWithoutCommand()
-            }
-        )
-
         handleVoiceLaunchIntent(intent)
 
         mark("antes de dibujar la pantalla")
@@ -285,18 +181,20 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             VectraTheme {
-                var currentScreen by remember { mutableStateOf(CopilotScreen.Home) }
+                val currentScreen by engine.screen.collectAsState()
+                val rideState by engine.ride.state.collectAsState()
+                val guidance by MapsGuidance.guidance.collectAsState()
                 var isActivityResumed by remember { mutableStateOf(false) }
                 var useFastVoskOnIntercom by remember {
-                    mutableStateOf(useFastVoskOnIntercomFlag)
+                    mutableStateOf(engine.useFastVoskOnIntercom)
                 }
                 var permissionsState by remember {
                     mutableStateOf(PermissionUtils.checkPermissions(this))
                 }
                 var pendingStartServiceAfterMic by remember { mutableStateOf(false) }
                 var pendingStartVoiceAfterMic by remember { mutableStateOf(false) }
-                var homeAddress by remember { mutableStateOf(mapsNavigationHelper.homeAddress().orEmpty()) }
-                var workAddress by remember { mutableStateOf(mapsNavigationHelper.workAddress().orEmpty()) }
+                var homeAddress by remember { mutableStateOf(engine.maps.homeAddress().orEmpty()) }
+                var workAddress by remember { mutableStateOf(engine.maps.workAddress().orEmpty()) }
                 val mountLock = remember { MountLockController(applicationContext) }
                 var mountLockPin by remember { mutableStateOf(mountLock.pin()) }
                 var mountLockStatus by remember { mutableStateOf(mountLock.status()) }
@@ -305,7 +203,7 @@ class MainActivity : ComponentActivity() {
                 // En modo tablero, "atrás" en la pantalla principal no cierra Vectra.
                 BackHandler(enabled = currentScreen == CopilotScreen.Home && kioskEnabled) {}
                 BackHandler(enabled = currentScreen != CopilotScreen.Home) {
-                    currentScreen = CopilotScreen.Home
+                    engine.screen.value = CopilotScreen.Home
                 }
 
                 val lifecycleOwner = LocalLifecycleOwner.current
@@ -315,8 +213,8 @@ class MainActivity : ComponentActivity() {
                             Lifecycle.Event.ON_RESUME -> {
                                 isActivityResumed = true
                                 permissionsState = PermissionUtils.checkPermissions(this@MainActivity)
-                                musicControllerHelper.refreshSessionMonitoring()
-                                bluetoothAudioHelper.refreshConnectedIntercom()
+                                engine.music.refreshSessionMonitoring()
+                                engine.bluetooth.refreshConnectedIntercom()
                                 autoStartCopilotService()
                             }
 
@@ -335,13 +233,13 @@ class MainActivity : ComponentActivity() {
 
                 val isServiceRunning by CopilotService.isRunning.collectAsState()
                 val serviceError by CopilotService.lastError.collectAsState()
-                val audioState by audioHelper.state.collectAsState()
-                val bluetoothState by bluetoothAudioHelper.state.collectAsState()
-                val voiceState by voiceCommandHelper.state.collectAsState()
-                val voskModelState by voskModelManager.state.collectAsState()
-                val voskLiveState by voskWakeWordEngine.liveState.collectAsState()
-                val isMusicPlaying by musicControllerHelper.isMusicPlaying.collectAsState()
-                val lastCommandExecution by voiceCommandRouter.lastExecution.collectAsState()
+                val audioState by engine.audio.state.collectAsState()
+                val bluetoothState by engine.bluetooth.state.collectAsState()
+                val voiceState by engine.voice.state.collectAsState()
+                val voskModelState by engine.voskModel.state.collectAsState()
+                val voskLiveState by engine.vosk.liveState.collectAsState()
+                val isMusicPlaying by engine.music.isMusicPlaying.collectAsState()
+                val lastCommandExecution by engine.router.lastExecution.collectAsState()
                 val whatsAppState by WhatsAppListenerService.state.collectAsState()
                 val voiceTriggerToken by externalVoiceTrigger.collectAsState()
 
@@ -355,7 +253,7 @@ class MainActivity : ComponentActivity() {
                     contract = ActivityResultContracts.RequestPermission()
                 ) {
                     permissionsState = PermissionUtils.checkPermissions(this@MainActivity)
-                    bluetoothAudioHelper.refreshConnectedIntercom()
+                    engine.bluetooth.refreshConnectedIntercom()
                 }
 
                 val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
@@ -370,7 +268,7 @@ class MainActivity : ComponentActivity() {
                         autoStartCopilotService()
                         if (pendingStartVoiceAfterMic) {
                             pendingStartVoiceAfterMic = false
-                            startActiveVoiceCapture()
+                            engine.startActiveVoiceCapture()
                         }
                     } else {
                         pendingStartServiceAfterMic = false
@@ -381,30 +279,13 @@ class MainActivity : ComponentActivity() {
                 // Activación pedida sin permiso de micrófono todavía: lo pedimos y seguimos al concederse
                 LaunchedEffect(voiceTriggerToken) {
                     if (voiceTriggerToken > 0L) {
-                        currentScreen = CopilotScreen.Home
+                        engine.screen.value = CopilotScreen.Home
                         if (PermissionUtils.hasRecordAudioPermission(this@MainActivity)) {
-                            startActiveVoiceCapture()
+                            engine.startActiveVoiceCapture()
                         } else {
                             pendingStartVoiceAfterMic = true
                             recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         }
-                    }
-                }
-
-                // Descarga única y precarga en RAM del modelo offline Vosk + ambos reconocedores FST
-                LaunchedEffect(useFastVoskOnIntercom, voskModelState) {
-                    when (val modelState = voskModelState) {
-                        VoskModelState.NotDownloaded -> {
-                            if (useFastVoskOnIntercom) {
-                                voskModelManager.ensureModelReady()
-                            }
-                        }
-
-                        is VoskModelState.Ready -> {
-                            voskWakeWordEngine.preloadModel(modelState.modelPath)
-                        }
-
-                        else -> Unit
                     }
                 }
 
@@ -419,17 +300,10 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val toggleVoiceListening: () -> Unit = {
-                    if (bluetoothState.isScoConnecting) {
-                        bluetoothAudioHelper.closeIntercomMic()
-                        audioDuckingController.endInteraction()
-                    } else if (voskLiveState.isCapturingCommand) {
-                        voskWakeWordEngine.stopCommandCapture()
-                    } else if (voiceState.isListening) {
-                        voiceCommandHelper.stopListening()
-                        finishIdleScoOrClose()
-                        audioDuckingController.endInteraction()
+                    if (engine.stopCurrentTurn()) {
+                        // Se cortó lo que estaba en curso.
                     } else if (PermissionUtils.hasRecordAudioPermission(this@MainActivity)) {
-                        startActiveVoiceCapture()
+                        engine.startActiveVoiceCapture()
                     } else {
                         pendingStartVoiceAfterMic = true
                         recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -450,25 +324,32 @@ class MainActivity : ComponentActivity() {
                                 voskEngineState = voskLiveState.engineState,
                                 isMusicPlaying = isMusicPlaying,
                                 onWaveClick = {
-                                    if (audioState.isSpeaking) {
-                                        audioHelper.stop()
-                                        finishIdleScoOrClose()
-                                        audioDuckingController.endInteraction()
-                                    } else {
-                                        toggleVoiceListening()
-                                    }
+                                    toggleVoiceListening()
                                 },
                                 onOpenSettings = {
-                                    audioHelper.ensureEngineLoaded()
-                                    currentScreen = CopilotScreen.Settings
+                                    if (rideState.moving) {
+                                        engine.say(STOPPED_ONLY_PHRASE)
+                                    } else {
+                                        engine.audio.ensureEngineLoaded()
+                                        engine.screen.value = CopilotScreen.Settings
+                                    }
                                 },
                                 dockApps = rideLauncher.dockApps(),
                                 onLaunchApp = {
                                     // La música se maneja desde el reproductor propio; la app
                                     // real solo se abre si el usuario lo pide desde ahí.
                                     if (it.packageName == RideLauncherController.PKG_MUSIC) {
-                                        musicControllerHelper.refreshSessionMonitoring()
-                                        currentScreen = CopilotScreen.Music
+                                        engine.music.refreshSessionMonitoring()
+                                        engine.screen.value = CopilotScreen.Music
+                                    } else if (it.packageName == RideLauncherController.PKG_MAPS) {
+                                        // Navegando, el mapa se abre desde el tablero.
+                                        if (guidance != null) {
+                                            engine.screen.value = CopilotScreen.Ride
+                                        } else {
+                                            rideLauncher.launch(it.packageName)
+                                        }
+                                    } else if (rideState.moving) {
+                                        engine.say(STOPPED_ONLY_PHRASE)
                                     } else {
                                         rideLauncher.launch(it.packageName)
                                     }
@@ -476,22 +357,48 @@ class MainActivity : ComponentActivity() {
                                 readBattery = { rideLauncher.batteryPercent() },
                                 readSignal = { rideLauncher.signalLevel() },
                                 readBrightness = { rideLauncher.brightnessPercent() },
-                                onStepBrightness = { rideLauncher.stepBrightness(it) }
+                                onStepBrightness = { rideLauncher.stepBrightness(it) },
+                                onOpenRide = { engine.screen.value = CopilotScreen.Ride }
+                            )
+                        }
+
+                        CopilotScreen.Ride -> {
+                            RideScreen(
+                                ride = rideState,
+                                guidance = guidance,
+                                unreadMessages = whatsAppState.unread.size,
+                                voiceActive = displayedVoiceState.isListening || audioState.isSpeaking ||
+                                    bluetoothState.isScoConnecting,
+                                onVoice = toggleVoiceListening,
+                                onMap = { rideLauncher.launch(RideLauncherController.PKG_MAPS) },
+                                onMusic = {
+                                    engine.music.refreshSessionMonitoring()
+                                    engine.screen.value = CopilotScreen.Music
+                                },
+                                onMenu = { engine.screen.value = CopilotScreen.Home },
+                                readBattery = { rideLauncher.batteryPercent() },
+                                readSignal = { rideLauncher.signalLevel() }
                             )
                         }
 
                         CopilotScreen.Music -> {
-                            val nowPlaying by musicControllerHelper.nowPlaying.collectAsState()
+                            val nowPlaying by engine.music.nowPlaying.collectAsState()
                             MusicPlayerScreen(
                                 nowPlaying = nowPlaying,
-                                onBack = { currentScreen = CopilotScreen.Home },
-                                onPlayPause = { musicControllerHelper.togglePlayPause() },
-                                onNext = { musicControllerHelper.nextTrack() },
-                                onPrevious = { musicControllerHelper.previousTrack() },
-                                onSeek = { musicControllerHelper.seekTo(it) },
-                                onExtra = { musicControllerHelper.runExtra(it) },
-                                onSearch = { musicControllerHelper.playFromSearch(it) },
-                                onOpenApp = { musicControllerHelper.openPlayerApp() },
+                                onBack = {
+                                    // Andando se vuelve al tablero; detenido, al menú.
+                                    engine.screen.value =
+                                        if (rideState.moving || guidance != null) CopilotScreen.Ride else CopilotScreen.Home
+                                },
+                                canType = !rideState.moving,
+                                onTypingBlocked = { engine.say(STOPPED_ONLY_PHRASE) },
+                                onPlayPause = { engine.music.togglePlayPause() },
+                                onNext = { engine.music.nextTrack() },
+                                onPrevious = { engine.music.previousTrack() },
+                                onSeek = { engine.music.seekTo(it) },
+                                onExtra = { engine.music.runExtra(it) },
+                                onSearch = { engine.music.playFromSearch(it) },
+                                onOpenApp = { engine.music.openPlayerApp() },
                                 readBattery = { rideLauncher.batteryPercent() },
                                 readSignal = { rideLauncher.signalLevel() }
                             )
@@ -511,7 +418,7 @@ class MainActivity : ComponentActivity() {
                                 lastCommandExecution = lastCommandExecution,
                                 whatsAppState = whatsAppState,
                                 onNavigateBack = {
-                                    currentScreen = CopilotScreen.Home
+                                    engine.screen.value = CopilotScreen.Home
                                 },
                                 onRequestPostNotifications = {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -557,39 +464,38 @@ class MainActivity : ComponentActivity() {
                                 onToggleVoiceListening = toggleVoiceListening,
                                 onToggleFastVoskOnIntercom = { enabled ->
                                     useFastVoskOnIntercom = enabled
-                                    useFastVoskOnIntercomFlag = enabled
-                                    appPrefs.edit().putBoolean(PREF_FAST_VOSK_SCO, enabled).apply()
+                                    engine.useFastVoskOnIntercom = enabled
                                 },
                                 onDownloadVoskModel = {
-                                    voskModelManager.downloadModel()
+                                    engine.voskModel.downloadModel()
                                 },
                                 onClearVoiceHistory = {
-                                    voiceCommandHelper.clearHistory()
+                                    engine.voice.clearHistory()
                                 },
                                 onSelectVoice = { voiceId ->
-                                    audioHelper.selectVoice(
+                                    engine.audio.selectVoice(
                                         voiceId = voiceId,
-                                        useCommunicationChannel = bluetoothAudioHelper.state.value.isScoActive
+                                        useCommunicationChannel = engine.bluetooth.state.value.isScoActive
                                     )
                                 },
                                 onOpenSystemTtsSettings = {
                                     PermissionUtils.openTtsSettings(this@MainActivity)
                                 },
                                 onTestSpeech = { phrase ->
-                                    audioHelper.speak(
+                                    engine.audio.speak(
                                         text = phrase,
-                                        useCommunicationChannel = bluetoothAudioHelper.state.value.isScoActive
+                                        useCommunicationChannel = engine.bluetooth.state.value.isScoActive
                                     )
                                 },
                                 onTestSpeechOnHome = { phrase ->
-                                    currentScreen = CopilotScreen.Home
-                                    audioHelper.speak(
+                                    engine.screen.value = CopilotScreen.Home
+                                    engine.audio.speak(
                                         text = phrase,
-                                        useCommunicationChannel = bluetoothAudioHelper.state.value.isScoActive
+                                        useCommunicationChannel = engine.bluetooth.state.value.isScoActive
                                     )
                                 },
                                 onStopSpeech = {
-                                    audioHelper.stop()
+                                    engine.audio.stop()
                                 },
                                 isKioskEnabled = kioskEnabled,
                                 onToggleKiosk = {
@@ -610,14 +516,18 @@ class MainActivity : ComponentActivity() {
                                     }
                                     mountLockStatus = mountLock.status()
                                 },
+                                ridePrefs = engine.prefs,
+                                fuel = rideState.fuel,
+                                onTankFilled = { engine.ride.tankFilled() },
+                                onFuelChanged = { engine.ride.refreshFuel() },
                                 homeAddress = homeAddress,
                                 workAddress = workAddress,
                                 onSaveHome = {
-                                    mapsNavigationHelper.saveHomeAddress(it)
+                                    engine.maps.saveHomeAddress(it)
                                     homeAddress = it
                                 },
                                 onSaveWork = {
-                                    mapsNavigationHelper.saveWorkAddress(it)
+                                    engine.maps.saveWorkAddress(it)
                                     workAddress = it
                                 }
                             )
@@ -628,146 +538,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun startSingleScoCaptureSession(
-        modelPath: String,
-        greeted: Boolean,
-        allowRetry: Boolean,
-        audioGate: (() -> Boolean)? = null,
-        onRealAudioStarted: (() -> Unit)? = null
-    ) {
-        voskWakeWordEngine.captureSingleCommandOnSco(
-            modelPath = modelPath,
-            audioGate = audioGate,
-            onRealAudioStarted = onRealAudioStarted,
-            onMicReady = {
-                if (!greeted) {
-                    bluetoothAudioHelper.playReadyBeep()
-                }
-            },
-            onCommandResult = { commandText ->
-                if (!commandText.isNullOrBlank()) {
-                    routeCapturedVoskCommand(
-                        commandText = commandText,
-                        inSco = bluetoothAudioHelper.state.value.isScoActive,
-                        allowRetry = allowRetry
-                    )
-                } else {
-                    endTurnWithoutCommand()
-                }
-            },
-            onUnavailable = {
-                voiceCommandHelper.startListening()
-            }
-        )
-    }
-
-    private fun routeCapturedVoskCommand(
-        commandText: String,
-        inSco: Boolean,
-        allowRetry: Boolean
-    ) {
-        voiceCommandHelper.recordExternalCommand(commandText)
-        val listenAgain: () -> Unit = { listenAgain(inSco) }
-        val retryCallback: (() -> Unit)? = if (allowRetry) listenAgain else null
-
-        voiceCommandRouter.handleTranscript(
-            transcript = commandText,
-            inActiveScoSession = inSco,
-            onImmediateRetry = retryCallback,
-            onCloseScoSession = { afterA2dp -> finishScoTurn(afterA2dp) },
-            onListenAgain = listenAgain
-        )
-    }
-
-    /** Otra escucha dentro del mismo turno: para repetir o para contestar una pregunta. */
-    private fun listenAgain(inSco: Boolean) {
-        if (voskWakeWordEngine.isContinuousLoopRunning()) {
-            continuousLoopIsRetryTurn.set(true)
-            voskWakeWordEngine.triggerCommandCapture()
-        } else {
-            val readyModelPath =
-                (voskModelManager.state.value as? VoskModelState.Ready)?.modelPath
-            if (inSco && useFastVoskOnIntercomFlag && readyModelPath != null) {
-                startSingleScoCaptureSession(
-                    modelPath = readyModelPath,
-                    greeted = true,
-                    allowRetry = false
-                )
-            } else {
-                voiceCommandHelper.startListening()
-            }
-        }
-    }
-
-    /**
-     * Inicia un turno de voz: con intercomunicador abre su micrófono (canal de llamada) y suena el
-     * earcon de activación; sin intercomunicador usa el micrófono del teléfono.
-     * Es la acción del doble toque en el botón de llamada del casco y de tocar las ondas.
-     */
-    private fun startActiveVoiceCapture(fromHeadsetVoiceCommand: Boolean = false) {
-        continuousLoopIsRetryTurn.set(false)
-        audioHelper.stop()
-
-        if (bluetoothAudioHelper.state.value.isIntercomConnected) {
-            // Pausamos la música en el acto mientras se abre el canal del casco en paralelo.
-            audioDuckingController.beginInteraction()
-            voskWakeWordEngine.stopForImmediateMicHandoff()
-            val readyModelPath = (voskModelManager.state.value as? VoskModelState.Ready)?.modelPath
-
-            if (fromHeadsetVoiceCommand && useFastVoskOnIntercomFlag && readyModelPath != null) {
-                // Doble toque: el usuario empieza a hablar apenas suena el bip del intercomunicador.
-                // La captura se abre ya y empieza a usar audio en cuanto el casco lo entrega.
-                startSingleScoCaptureSession(
-                    modelPath = readyModelPath,
-                    greeted = true,
-                    allowRetry = true,
-                    audioGate = { bluetoothAudioHelper.isHelmetAudioUp() },
-                    // Senal "te escucho" en el instante en que el casco entrega audio real.
-                    onRealAudioStarted = {
-                        audioHelper.speak("Te escucho.", useCommunicationChannel = true)
-                    }
-                )
-                bluetoothAudioHelper.openIntercomMic(
-                    isPassiveStandby = false,
-                    fromHeadsetVoiceCommand = true
-                ) { usingBtSco ->
-                    if (!usingBtSco) {
-                        voskWakeWordEngine.stopForImmediateMicHandoff()
-                        voiceCommandHelper.startListening()
-                    }
-                }
-                return
-            }
-
-            bluetoothAudioHelper.openIntercomMic(
-                isPassiveStandby = false,
-                fromHeadsetVoiceCommand = fromHeadsetVoiceCommand
-            ) { usingBtSco ->
-                // Con el doble toque el intercomunicador ya hace su propio bip: no lo duplicamos.
-                val signaled = fromHeadsetVoiceCommand ||
-                    audioHelper.speak("Te escucho.", useCommunicationChannel = usingBtSco)
-                if (usingBtSco && useFastVoskOnIntercomFlag && readyModelPath != null) {
-                    startSingleScoCaptureSession(
-                        modelPath = readyModelPath,
-                        greeted = signaled,
-                        allowRetry = true
-                    )
-                } else {
-                    voiceCommandHelper.startListening()
-                }
-            }
-        } else {
-            audioDuckingController.beginInteraction()
-            voskWakeWordEngine.stopForImmediateMicHandoff()
-            audioHelper.speak("Te escucho.", useCommunicationChannel = false)
-            voiceCommandHelper.startListening()
-        }
-    }
-
-    /** Orden del intercomunicador (doble toque) o tecla de asistente: arranca sin pasar por Compose. */
-    private fun onExternalVoiceTrigger(fromHeadsetVoiceCommand: Boolean) {
+    /** Tecla de asistente o casco con Vectra a la vista. */
+    private fun onExternalVoiceTrigger() {
         if (PermissionUtils.hasRecordAudioPermission(this)) {
-            startActiveVoiceCapture(fromHeadsetVoiceCommand)
+            engine.startActiveVoiceCapture()
         } else {
             externalVoiceTrigger.value = System.currentTimeMillis()
         }
@@ -778,28 +552,6 @@ class MainActivity : ComponentActivity() {
         if (!PermissionUtils.hasRecordAudioPermission(this)) return
         serviceAutoStarted = true
         CopilotService.start(this)
-    }
-
-    /** Cierra el turno: vuelve la música en estéreo en cuanto se cierra el canal del casco. */
-    private fun finishScoTurn(afterA2dp: () -> Unit) {
-        bluetoothAudioHelper.closeIntercomMic(onA2dpSettled = afterA2dp)
-    }
-
-    private fun finishIdleScoOrClose() {
-        bluetoothAudioHelper.closeIntercomMic()
-    }
-
-    /** Terminó la escucha sin comando: sonido de cierre y vuelta a la música. */
-    private fun endTurnWithoutCommand() {
-        val finish = {
-            finishIdleScoOrClose()
-            audioDuckingController.endInteraction()
-        }
-        // Si la app había hecho una pregunta, no se abandona: se vuelve a preguntar.
-        val inSco = bluetoothAudioHelper.state.value.isScoActive
-        if (voiceCommandRouter.handleEmptyTurn(inSco, { listenAgain(inSco) }, finish)) return
-        // Sin comando no hablamos: la vuelta de la musica es aviso suficiente.
-        finish()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -814,33 +566,23 @@ class MainActivity : ComponentActivity() {
             keyCode == KeyEvent.KEYCODE_HEADSETHOOK
         ) {
             Log.i(TAG, "Botón físico de voz/casco detectado (keyCode=$keyCode).")
-            onExternalVoiceTrigger(fromHeadsetVoiceCommand = false)
+            onExternalVoiceTrigger()
             return true
         }
         return super.onKeyDown(keyCode, event)
     }
 
     private fun handleVoiceLaunchIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_VOICE_COMMAND) {
-            Log.i(TAG, "Intent ACTION_VOICE_COMMAND recibido desde el intercomunicador Bluetooth.")
-            onExternalVoiceTrigger(fromHeadsetVoiceCommand = true)
+        // VoiceTriggerActivity la abre solo cuando falta el permiso de micrófono.
+        if (intent?.getBooleanExtra(EXTRA_REQUEST_VOICE, false) == true) {
+            intent.removeExtra(EXTRA_REQUEST_VOICE)
+            onExternalVoiceTrigger()
         }
-    }
-
-    override fun onDestroy() {
-        voskWakeWordEngine.release()
-        voskModelManager.release()
-        voiceCommandHelper.destroy()
-        bluetoothAudioHelper.release()
-        musicControllerHelper.release()
-        audioHelper.release()
-        audioDuckingController.release()
-        super.onDestroy()
     }
 
     companion object {
         private const val TAG = "Vectra.Main"
-        private const val PREFS_NAME = "vectra_prefs"
-        private const val PREF_FAST_VOSK_SCO = "fast_vosk_sco_enabled"
+        const val EXTRA_REQUEST_VOICE = "com.vectra.app.REQUEST_VOICE"
+        private const val STOPPED_ONLY_PHRASE = "Disponible con la moto detenida."
     }
 }

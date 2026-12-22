@@ -5,7 +5,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import com.vectra.app.engine.CopilotEngine
 import com.vectra.app.service.CopilotService
+import com.vectra.app.service.WhatsAppListenerService
+import com.vectra.app.service.WhatsAppMessage
 
 /** Receptor de administrador: Vectra debe ser dueño del dispositivo (device owner). */
 class VectraAdminReceiver : DeviceAdminReceiver()
@@ -36,9 +39,18 @@ class MountLockBootReceiver : BroadcastReceiver() {
  * Mantenimiento por adb (solo lo puede enviar el shell, por el permiso DUMP):
  *   am broadcast -n com.vectra.app/.admin.MaintenanceReceiver -a com.vectra.app.SET_HIDDEN --es pkg <paquete> --ez hidden false
  * Es la vuelta atrás si ocultar algo deja el equipo inestable y la app no se puede abrir.
+ *
+ * También simula situaciones de ruta para probar en el banco (misma restricción):
+ *   am broadcast -n com.vectra.app/.admin.MaintenanceReceiver -a com.vectra.app.SIMULATE --ef speed 45 --ei seconds 20
+ *   am broadcast -n com.vectra.app/.admin.MaintenanceReceiver -a com.vectra.app.SIMULATE --es sender Mamá --es text "¿Llegás?"
+ *   am broadcast -n com.vectra.app/.admin.MaintenanceReceiver -a com.vectra.app.SIMULATE --es say "cuánto falta"
  */
 class MaintenanceReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == "com.vectra.app.SIMULATE") {
+            simulate(context, intent)
+            return
+        }
         if (intent.action != "com.vectra.app.SET_HIDDEN") return
         val pkg = intent.getStringExtra("pkg") ?: return
         val hidden = intent.getBooleanExtra("hidden", false)
@@ -51,5 +63,20 @@ class MaintenanceReceiver : BroadcastReceiver() {
             false
         }
         Log.i("Vectra.Maintenance", "$pkg oculto=$hidden resultado=$ok")
+    }
+
+    private fun simulate(context: Context, intent: Intent) {
+        val engine = CopilotEngine.get(context)
+        if (intent.hasExtra("speed")) {
+            engine.ride.simulate(intent.getFloatExtra("speed", 0f), intent.getIntExtra("seconds", 15).coerceIn(1, 120))
+        }
+        intent.getStringExtra("say")?.let { engine.simulateTranscript(it) }
+        val text = intent.getStringExtra("text") ?: return
+        engine.allowPromptsWithoutIntercom = true
+        val now = System.currentTimeMillis()
+        WhatsAppListenerService.accept(
+            WhatsAppMessage("sim_$now", intent.getStringExtra("sender") ?: "Mamá", text, now, isPriority = true, chatKey = "sim"),
+            announce = true
+        )
     }
 }

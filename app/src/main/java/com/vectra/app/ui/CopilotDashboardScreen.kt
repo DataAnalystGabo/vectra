@@ -53,6 +53,9 @@ import com.vectra.app.audio.AudioHelperState
 import com.vectra.app.audio.BluetoothAudioState
 import com.vectra.app.service.WhatsAppListenerState
 import com.vectra.app.service.WhatsAppMessage
+import com.vectra.app.ride.AnnounceMode
+import com.vectra.app.ride.FuelEstimate
+import com.vectra.app.ride.RidePrefs
 import com.vectra.app.ui.theme.VectraTheme
 import com.vectra.app.util.CopilotPermissionsState
 import com.vectra.app.voice.CommandExecutionFeedback
@@ -107,6 +110,10 @@ fun CopilotDashboardScreen(
     onToggleKiosk: (Boolean) -> Unit = {},
     onRestoreApps: () -> Unit = {},
     onOpenSystemSettings: () -> Unit = {},
+    ridePrefs: RidePrefs? = null,
+    fuel: FuelEstimate = FuelEstimate(0, 0.0),
+    onTankFilled: () -> Unit = {},
+    onFuelChanged: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val timeFormatter = remember {
@@ -195,6 +202,15 @@ fun CopilotDashboardScreen(
                     onSaveHome = onSaveHome,
                     onSaveWork = onSaveWork
                 )
+            }
+
+            if (ridePrefs != null) {
+                item(key = "ride") {
+                    RideSection(ridePrefs, fuel, onTankFilled, onFuelChanged)
+                }
+                item(key = "messages") {
+                    MessagesSection(ridePrefs)
+                }
             }
 
             item(key = "ride_device") {
@@ -771,13 +787,6 @@ private fun WhatsAppSection(
         badgeText = if (whatsAppState.isConnected) "Conectado" else "Sin conexión",
         badgePositive = whatsAppState.isConnected
     ) {
-        Text(
-            text = "Contactos prioritarios (prueba): ${whatsAppState.priorityContacts.joinToString(", ")}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-
         val lastMessage = whatsAppState.lastMessage
         if (lastMessage == null) {
             Text(
@@ -864,6 +873,104 @@ private fun WhatsAppMessageCard(
 }
 
 @Composable
+private fun RideSection(
+    prefs: RidePrefs,
+    fuel: FuelEstimate,
+    onTankFilled: () -> Unit,
+    onFuelChanged: () -> Unit
+) {
+    var autoDashboard by remember { mutableStateOf(prefs.autoDashboard) }
+    SectionCard(
+        title = "Ruta y nafta",
+        badgeText = if (fuel.configured) "Quedan ~${fuel.remainingKm} km" else "Falta la autonomía",
+        badgePositive = fuel.configured && !fuel.low
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Al navegar, pasar solo de Maps al tablero de Vectra",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f)
+            )
+            Switch(checked = autoDashboard, onCheckedChange = {
+                autoDashboard = it
+                prefs.autoDashboard = it
+            })
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "Cuántos kilómetros rinde el tanque lleno. Es una estimación: descontá algo por las dudas.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        AddressField(
+            label = "Autonomía (km)",
+            initial = prefs.tankRangeKm.takeIf { it > 0 }?.toString().orEmpty(),
+            placeholder = "Por ejemplo, 250",
+            onSave = {
+                prefs.tankRangeKm = it.filter(Char::isDigit).toIntOrNull() ?: 0
+                onFuelChanged()
+            }
+        )
+        Text(
+            text = "Desde la última carga: ${fuel.sinceRefuelKm.toInt()} km. También podés decir «tanque lleno».",
+            style = MaterialTheme.typography.bodySmall
+        )
+        OutlinedButton(onClick = onTankFilled, modifier = Modifier.fillMaxWidth()) { Text("Llené el tanque") }
+    }
+}
+
+@Composable
+private fun MessagesSection(prefs: RidePrefs) {
+    var mode by remember { mutableStateOf(prefs.announceMode) }
+    val labels = mapOf(
+        AnnounceMode.ALL to "Todos los mensajes",
+        AnnounceMode.PRIORITY to "Solo los contactos prioritarios",
+        AnnounceMode.OFF to "No avisar"
+    )
+    SectionCard(
+        title = "WhatsApp por voz",
+        badgeText = if (mode == AnnounceMode.OFF) "Apagado" else "Activo",
+        badgePositive = mode != AnnounceMode.OFF
+    ) {
+        Text(
+            text = "Con el casco conectado, Vectra avisa quién escribió y pregunta si lo lee. " +
+                "Solo responde si se lo pedís, con una de estas frases.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        labels.forEach { (option, label) ->
+            TextButton(onClick = {
+                mode = option
+                prefs.announceMode = option
+            }) { Text(if (option == mode) "✓ $label" else label) }
+        }
+        var contacts by remember { mutableStateOf(prefs.priorityContacts.joinToString(", ")) }
+        AddressField(
+            label = "Contactos prioritarios",
+            initial = contacts,
+            placeholder = "Nombres separados por comas",
+            onSave = {
+                prefs.priorityContacts = RidePrefs.splitNames(it)
+                contacts = it
+            }
+        )
+        var replies by remember { mutableStateOf(prefs.quickReplies) }
+        replies.forEachIndexed { index, reply ->
+            AddressField(
+                label = "Respuesta ${index + 1}",
+                initial = reply,
+                placeholder = "Frase corta",
+                onSave = { text ->
+                    prefs.quickReplies = replies.mapIndexed { i, old -> if (i == index) text else old }
+                    replies = prefs.quickReplies
+                }
+            )
+        }
+    }
+}
+
+@Composable
 private fun NavigationPlacesSection(
     homeAddress: String,
     workAddress: String,
@@ -894,6 +1001,7 @@ private fun NavigationPlacesSection(
 private fun AddressField(
     label: String,
     initial: String,
+    placeholder: String = "Dirección o lugar",
     onSave: (String) -> Unit
 ) {
     var text by rememberSaveable(initial) { mutableStateOf(initial) }
@@ -901,7 +1009,7 @@ private fun AddressField(
         value = text,
         onValueChange = { text = it },
         label = { Text(label) },
-        placeholder = { Text("Dirección o lugar") },
+        placeholder = { Text(placeholder) },
         singleLine = true,
         modifier = Modifier.fillMaxWidth()
     )

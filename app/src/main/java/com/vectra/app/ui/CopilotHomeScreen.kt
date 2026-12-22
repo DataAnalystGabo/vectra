@@ -298,7 +298,8 @@ fun CopilotHomeScreen(
     readBattery: () -> Int = { -1 },
     readSignal: () -> Int = { -1 },
     readBrightness: () -> Int = { 50 },
-    onStepBrightness: (Int) -> Int = { 50 }
+    onStepBrightness: (Int) -> Int = { 50 },
+    onOpenRide: () -> Unit = {}
 ) {
     val waveMode = when {
         audioState.isSpeaking -> CopilotWaveMode.Speaking
@@ -432,7 +433,14 @@ fun CopilotHomeScreen(
                 u = u,
                 readBattery = readBattery,
                 readSignal = readSignal,
-                modifier = Modifier.zone(spec.status, u, density)
+                modifier = Modifier
+                    .zone(spec.status, u, density)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClickLabel = "Abrir el tablero de ruta",
+                        onClick = onOpenRide
+                    )
             )
 
             // Corchetes del panel de voz.

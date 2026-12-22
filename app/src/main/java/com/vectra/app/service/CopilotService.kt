@@ -1,15 +1,20 @@
 package com.vectra.app.service
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.UserManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -17,6 +22,7 @@ import androidx.core.content.ContextCompat
 import com.vectra.app.MainActivity
 import com.vectra.app.R
 import com.vectra.app.admin.MountLockController
+import com.vectra.app.engine.CopilotEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,6 +34,11 @@ import kotlinx.coroutines.flow.asStateFlow
 class CopilotService : Service() {
 
     private var mountLock: MountLockController? = null
+    private var waitingUnlock = false
+
+    private val unlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = startEngine()
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -35,6 +46,43 @@ class CopilotService : Service() {
         super.onCreate()
         createNotificationChannel()
         mountLock = MountLockController(this)
+        startEngine()
+    }
+
+    /** El copiloto vive en este servicio: sigue atendiendo aunque Android cierre la pantalla. */
+    private fun startEngine() {
+        if (getSystemService(UserManager::class.java)?.isUserUnlocked == true) {
+            stopWaitingUnlock()
+            CopilotEngine.get(this)
+        } else if (!waitingUnlock) {
+            // Arranque con PIN: sus datos están cifrados hasta el primer desbloqueo.
+            waitingUnlock = true
+            registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_UNLOCKED))
+        }
+    }
+
+    private fun stopWaitingUnlock() {
+        if (!waitingUnlock) return
+        waitingUnlock = false
+        unregisterReceiver(unlockReceiver)
+    }
+
+    private fun startForegroundWithTypes(notification: Notification) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            startForeground(NOTIFICATION_ID, notification)
+            return
+        }
+        val mic = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        val hasLocation = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (hasLocation) {
+            try {
+                startForeground(NOTIFICATION_ID, notification, mic or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+                return
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Sin ubicación en segundo plano; el servicio sigue solo con micrófono.", e)
+            }
+        }
+        startForeground(NOTIFICATION_ID, notification, mic)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -55,15 +103,8 @@ class CopilotService : Service() {
         val notification = buildPersistentNotification()
 
         return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
+            startForegroundWithTypes(notification)
+            CopilotEngine.peek()?.ride?.start()
             _isRunning.value = true
             _lastError.value = null
             Log.i(TAG, "CopilotService iniciado en primer plano.")
@@ -91,6 +132,7 @@ class CopilotService : Service() {
     }
 
     override fun onDestroy() {
+        stopWaitingUnlock()
         mountLock?.stop()
         _isRunning.value = false
         Log.i(TAG, "CopilotService destruido.")

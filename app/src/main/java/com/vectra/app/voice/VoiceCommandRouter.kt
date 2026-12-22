@@ -24,6 +24,14 @@ sealed interface CopilotCommand {
     /** Buscar lugares cercanos, leer los primeros y dejar elegir uno por voz. */
     data class SearchNearby(val label: String, val plural: String, val amenity: String, val query: String) : CopilotCommand
     data object OpenMaps : CopilotCommand
+    /** Volver al tablero de ruta de Vectra. */
+    data object ShowDashboard : CopilotCommand
+    data object EndNavigation : CopilotCommand
+    /** "¿Cuánto falta?" */
+    data object NavigationStatus : CopilotCommand
+    data object FuelStatus : CopilotCommand
+    data object TankFilled : CopilotCommand
+    data object ReadMessages : CopilotCommand
     data class Unknown(val rawText: String) : CopilotCommand
 }
 
@@ -197,7 +205,38 @@ object VoiceCommandParser {
         "mapas",
         "abrir mapa",
         "abrir mapas",
-        "abrir el mapa"
+        "abrir el mapa",
+        "ver el mapa",
+        // Tablero y ruta
+        "tablero",
+        "volver al tablero",
+        "terminar navegación",
+        "terminar la navegación",
+        "cancelar navegación",
+        "terminar viaje",
+        "terminar el viaje",
+        "cuánto falta",
+        "cuanto falta",
+        // Nafta
+        "autonomía",
+        "cuánta nafta queda",
+        "cuánta nafta me queda",
+        "cuánta nafta tengo",
+        "tanque lleno",
+        "llené el tanque",
+        "cargué nafta",
+        // Mensajes
+        "mensajes",
+        "leer mensajes",
+        "leer los mensajes",
+        "tengo mensajes",
+        // Sí o no
+        "sí",
+        "si",
+        "no",
+        "dale",
+        "bueno",
+        "después"
     )
 
     private val DIACRITICS_REGEX = "\\p{InCombiningDiacriticalMarks}+".toRegex()
@@ -277,6 +316,9 @@ object VoiceCommandParser {
                 isFuzzyMatch(token, "musica")
         }
 
+        // Ruta y mensajes van antes: "cuánta nafta me queda" no es un pedido de ir a cargar.
+        matchesRide(tokens)?.let { return it }
+
         // 0. Navegación (Google Maps): se evalúa primero; su vocabulario no colisiona con música.
         matchesNavigation(normalized, tokens)?.let { return it }
 
@@ -318,6 +360,42 @@ object VoiceCommandParser {
     }
 
     const val CHOICE_CANCEL = -1
+
+    private val YES_TOKENS = setOf("si", "dale", "bueno", "ok", "leer", "lee", "leelo", "leemelo", "claro")
+    private val NO_TOKENS = setOf("no", "despues", "cancelar", "cancela", "ninguna", "ninguno", "nada")
+
+    /** Respuesta a una pregunta de sí o no: 0 es sí; [CHOICE_CANCEL], no; null si no es ninguna. */
+    fun parseYesNo(rawText: String): Int? {
+        val tokens = normalize(rawText).split(" ")
+        return when {
+            tokens.any { it in NO_TOKENS } -> CHOICE_CANCEL
+            tokens.any { it in YES_TOKENS } -> 0
+            else -> null
+        }
+    }
+
+    /** Un "sí" o "no" suelto, sin pregunta pendiente: suele ser ruido. */
+    fun isStrayAnswer(rawText: String): Boolean {
+        val tokens = normalize(rawText).split(" ").filter { it.isNotEmpty() }
+        return tokens.isNotEmpty() && tokens.all { it in YES_TOKENS || it in NO_TOKENS }
+    }
+
+    private fun matchesRide(tokens: List<String>): CopilotCommand? {
+        fun has(vararg words: String) = tokens.any { it in words }
+        val fuelWord = tokens.any { it in GAS_TOKENS } || has("tanque")
+        return when {
+            has("mensaje", "mensajes") -> CopilotCommand.ReadMessages
+            has("tablero") -> CopilotCommand.ShowDashboard
+            // "cargué" y "llené", no "cargar": eso es pedir una estación.
+            fuelWord && has("cargue", "llene", "lleno") -> CopilotCommand.TankFilled
+            has("autonomia") || (fuelWord && has("cuanta", "cuanto", "queda", "tengo")) -> CopilotCommand.FuelStatus
+            has("navegacion", "viaje", "ruta") &&
+                tokens.any { t -> listOf("termin", "cancel", "finaliz", "cort", "sali").any(t::startsWith) } ->
+                CopilotCommand.EndNavigation
+            has("falta") && has("cuanto", "cuanta") -> CopilotCommand.NavigationStatus
+            else -> null
+        }
+    }
 
     private fun matchesNavigation(normalized: String, tokens: List<String>): CopilotCommand? {
         if (tokens.any { it == "mapa" || it == "mapas" || it == "maps" || it == "map" }) {
@@ -507,6 +585,29 @@ object VoiceCommandParser {
     }
 }
 
+/** Mensaje de chat por leer. */
+data class InboxMessage(
+    /** Conversación a la que pertenece y a la que se responde. */
+    val chatKey: String,
+    val sender: String,
+    val text: String,
+    val group: String? = null
+)
+
+/** Lo que el router necesita del resto del copiloto para ruta y mensajes. */
+interface RideActions {
+    fun showDashboard()
+    fun endNavigation(): Boolean
+    fun navigationStatus(): String
+    fun fuelStatus(): String
+    fun tankFilled(): String
+    fun unreadMessages(): List<InboxMessage>
+    fun markRead(chatKey: String)
+    fun canReply(chatKey: String): Boolean
+    fun reply(chatKey: String, text: String): Boolean
+    fun quickReplies(): List<String>
+}
+
 /**
  * Router central de comandos ejecutables de Vectra.
  * Conecta las transcripciones finales (e hipótesis N-best) con acciones del sistema
@@ -521,12 +622,18 @@ class VoiceCommandRouter(
     private val audioHelper: AudioHelper,
     private val duckingController: AudioDuckingController? = null,
     private val mapsController: MapsNavigationHelper? = null,
-    private val placesFinder: NearbyPlacesFinder? = null
+    private val placesFinder: NearbyPlacesFinder? = null,
+    private val rideActions: RideActions? = null
 ) {
 
-    /** Opciones leídas en voz alta que esperan un "uno", "dos" o "tres". */
+    /** Pregunta hecha en voz alta que espera una respuesta: "uno", "dos", "tres", o sí / no. */
     private class PendingChoice(
         val count: Int,
+        /** Cómo se repite la pregunta si no se entendió. */
+        val question: String,
+        val parse: (String) -> Int? = VoiceCommandParser::parseChoice,
+        val giveUpPhrase: String = "No pude entenderte. Cancelo la búsqueda.",
+        val cancelPhrase: String = "Cancelado.",
         val onPick: (index: Int, inSco: Boolean, finishSession: (MusicReturn, () -> Unit) -> Unit) -> Unit
     )
 
@@ -582,15 +689,16 @@ class VoiceCommandRouter(
         // Hay opciones leídas esperando respuesta: primero se mira si esto es la elección.
         val choices = pendingChoices?.takeIf { System.currentTimeMillis() - pendingChoicesAt < CHOICE_VALID_MS }
         if (choices != null) {
-            val choice = candidates.firstNotNullOfOrNull { VoiceCommandParser.parseChoice(it) }
+            val choice = candidates.firstNotNullOfOrNull { choices.parse(it) }
             when {
                 choice == VoiceCommandParser.CHOICE_CANCEL -> {
                     pendingChoices = null
-                    playFeedback("Cancelado.", inActiveScoSession) { finishSession(MusicReturn.RESUME) {} }
+                    playFeedback(choices.cancelPhrase, inActiveScoSession) { finishSession(MusicReturn.RESUME) {} }
                     return
                 }
                 choice != null && choice < choices.count -> {
                     pendingChoices = null
+                    duckingController?.beginInteraction()
                     choices.onPick(choice, inActiveScoSession, finishSession)
                     return
                 }
@@ -604,7 +712,26 @@ class VoiceCommandRouter(
         }
         pendingChoices = null
 
+        if (command is CopilotCommand.Unknown && candidates.all { VoiceCommandParser.isStrayAnswer(it) }) {
+            finishSession(MusicReturn.RESUME) {}
+            return
+        }
+
         when (command) {
+            CopilotCommand.ShowDashboard -> playFeedback("Tablero.", inActiveScoSession) {
+                finishSession(MusicReturn.RESUME) { rideActions?.showDashboard() }
+            }
+            CopilotCommand.EndNavigation -> {
+                val ended = rideActions?.endNavigation() == true
+                sayAndFinish("Terminar navegación", if (ended) "Navegación terminada." else "No hay ninguna navegación en curso.", inActiveScoSession, finishSession)
+            }
+            CopilotCommand.NavigationStatus ->
+                sayAndFinish("Cuánto falta", rideActions?.navigationStatus().orEmpty(), inActiveScoSession, finishSession)
+            CopilotCommand.FuelStatus ->
+                sayAndFinish("Autonomía", rideActions?.fuelStatus().orEmpty(), inActiveScoSession, finishSession)
+            CopilotCommand.TankFilled ->
+                sayAndFinish("Tanque lleno", rideActions?.tankFilled().orEmpty(), inActiveScoSession, finishSession)
+            CopilotCommand.ReadMessages -> executeReadMessages(inActiveScoSession, finishSession, onListenAgain)
             is CopilotCommand.SearchNearby -> executeSearchNearby(command, inActiveScoSession, finishSession, onListenAgain)
             CopilotCommand.OpenMaps -> playFeedback("Abriendo mapas.", inActiveScoSession) {
                 finishSession(MusicReturn.RESUME) { mapsController?.openMaps() }
@@ -665,17 +792,12 @@ class VoiceCommandRouter(
     ) {
         if (pendingChoiceRetries >= MAX_CHOICE_RETRIES) {
             pendingChoices = null
-            playFeedback("No pude entenderte. Cancelo la búsqueda.", inActiveScoSession, onGiveUp)
+            playFeedback(choices.giveUpPhrase, inActiveScoSession, onGiveUp)
             return
         }
         pendingChoiceRetries++
         pendingChoicesAt = System.currentTimeMillis()
-        val options = when (choices.count) {
-            1 -> "Decí uno, o cancelar."
-            2 -> "Decí uno o dos."
-            else -> "Decí uno, dos o tres."
-        }
-        val asked = audioHelper.speak("$lead ¿Cuál elegís? $options", useCommunicationChannel = inActiveScoSession) {
+        val asked = audioHelper.speak("$lead ${choices.question}", useCommunicationChannel = inActiveScoSession) {
             pendingChoicesAt = System.currentTimeMillis()
             if (!inActiveScoSession) duckingController?.beginInteraction()
             onListenAgain()
@@ -777,7 +899,199 @@ class VoiceCommandRouter(
         inActiveScoSession: Boolean,
         finishSession: (MusicReturn, () -> Unit) -> Unit
     ) {
-        launchNavigation(command.label, command.query, inActiveScoSession, finishSession)
+        val category = CATEGORIES[command.label]
+        if (category == null) {
+            launchNavigation(command.label, command.query, inActiveScoSession, finishSession)
+        } else {
+            navigateToNearest(category, inActiveScoSession, finishSession)
+        }
+    }
+
+    /**
+     * Va directo al lugar abierto más cercano de una categoría. A Maps no se le puede pedir que
+     * navegue a "farmacia": muestra la lista y se queda ahí. Se lee esa lista y se elige por él; si
+     * no se puede leer, se usa el más cercano de OpenStreetMap.
+     */
+    private fun navigateToNearest(
+        category: CopilotCommand.SearchNearby,
+        inSco: Boolean,
+        finishSession: (MusicReturn, () -> Unit) -> Unit
+    ) {
+        fun failed() = sayAndFinish("Navegar", "No pude buscar.", inSco, finishSession)
+        fun withOpenData() {
+            val finder = placesFinder ?: return failed()
+            finder.findNearby(category.amenity, limit = 1) { places ->
+                val place = places?.firstOrNull()
+                when {
+                    places == null -> failed()
+                    place == null -> sayAndFinish("Navegar", "No encontré ${category.plural} cerca.", inSco, finishSession)
+                    else -> sayAndFinish("Navegar", "Te llevo a ${place.name}, a ${place.spokenDistance()}.", inSco, finishSession) {
+                        mapsController?.navigate("${place.lat},${place.lon}")
+                    }
+                }
+            }
+        }
+        playFeedback("Buscando ${category.plural}.", inSco) {
+            duckingController?.beginInteraction()
+            val reader = MapsReaderService.instance
+            if (reader == null || mapsController?.searchInMaps(category.plural) != true) {
+                withOpenData()
+                return@playFeedback
+            }
+            reader.readResults(max = 3, timeoutMs = MAPS_READ_TIMEOUT_MS) { results ->
+                val open = results.filter { it.status?.startsWith("Cerrado") != true }.ifEmpty { results }
+                val best = open.minByOrNull { it.meters() ?: Int.MAX_VALUE }
+                if (best == null) {
+                    withOpenData()
+                    return@readResults
+                }
+                sayAndFinish("Navegar", "Te llevo a ${best.spoken()}", inSco, finishSession) {
+                    reader.startNavigation(best.name) { ok ->
+                        if (!ok) mapsController?.navigate(listOfNotNull(best.name, best.address).joinToString(", "))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sayAndFinish(
+        label: String,
+        phrase: String,
+        inSco: Boolean,
+        finishSession: (MusicReturn, () -> Unit) -> Unit,
+        after: () -> Unit = {}
+    ) {
+        _lastExecution.value = CommandExecutionFeedback(label, phrase)
+        playFeedback(phrase, inSco) { finishSession(MusicReturn.RESUME, after) }
+    }
+
+    // ---- Preguntas que inicia Vectra ----
+
+    /** Hace una pregunta de sí o no y vuelve a escuchar. Con "no" cierra el turno sin insistir. */
+    private fun askYesNo(
+        text: String,
+        inSco: Boolean,
+        finishSession: (MusicReturn, () -> Unit) -> Unit,
+        onListenAgain: () -> Unit,
+        onYes: (finishSession: (MusicReturn, () -> Unit) -> Unit) -> Unit
+    ) {
+        // Cada paso renueva el turno: un mensaje largo no tiene que cortarse por tiempo.
+        duckingController?.beginInteraction()
+        pendingChoices = PendingChoice(
+            count = 1,
+            question = "¿Sí o no?",
+            parse = VoiceCommandParser::parseYesNo,
+            giveUpPhrase = "Lo dejo para después.",
+            cancelPhrase = "Bueno."
+        ) { _, _, finish -> onYes(finish) }
+        pendingChoicesAt = System.currentTimeMillis()
+        pendingChoiceRetries = 0
+        val started = audioHelper.speak(text, useCommunicationChannel = inSco) {
+            pendingChoicesAt = System.currentTimeMillis()
+            duckingController?.beginInteraction()
+            onListenAgain()
+        }
+        if (!started) {
+            pendingChoices = null
+            finishSession(MusicReturn.RESUME) {}
+        }
+    }
+
+    private fun promptSession(
+        inSco: Boolean,
+        onCloseScoSession: (onA2dpReady: () -> Unit) -> Unit
+    ): (MusicReturn, () -> Unit) -> Unit = { musicReturn, after ->
+        val end = {
+            after()
+            duckingController?.endInteraction(musicReturn)
+            Unit
+        }
+        if (inSco) onCloseScoSession(end) else end()
+    }
+
+    /** "Mamá te escribió. ¿Lo leo?" */
+    fun announceMessage(
+        message: InboxMessage,
+        inSco: Boolean,
+        onCloseScoSession: (onA2dpReady: () -> Unit) -> Unit,
+        onListenAgain: () -> Unit
+    ) {
+        val where = message.group?.let { " en $it" }.orEmpty()
+        askYesNo("${message.sender} te escribió$where. ¿Lo leo?", inSco, promptSession(inSco, onCloseScoSession), onListenAgain) { finish ->
+            readChat(message.chatKey, "", inSco, finish, onListenAgain)
+        }
+    }
+
+    /** "Te quedan unos 40 kilómetros. ¿Busco una estación?" */
+    fun offerFuelStop(
+        status: String,
+        inSco: Boolean,
+        onCloseScoSession: (onA2dpReady: () -> Unit) -> Unit,
+        onListenAgain: () -> Unit
+    ) {
+        askYesNo("$status ¿Busco una estación de servicio?", inSco, promptSession(inSco, onCloseScoSession), onListenAgain) { finish ->
+            executeSearchNearby(CATEGORIES.getValue("estación de servicio"), inSco, finish, onListenAgain)
+        }
+    }
+
+    private fun executeReadMessages(
+        inSco: Boolean,
+        finishSession: (MusicReturn, () -> Unit) -> Unit,
+        onListenAgain: (() -> Unit)?
+    ) {
+        val unread = rideActions?.unreadMessages().orEmpty()
+        val first = unread.firstOrNull()
+        if (first == null) {
+            sayAndFinish("Mensajes", "No tenés mensajes nuevos.", inSco, finishSession)
+            return
+        }
+        val others = unread.map { it.chatKey }.distinct().size - 1
+        val lead = when (others) {
+            0 -> ""
+            1 -> "Hay otro chat sin leer. "
+            else -> "Hay otros $others chats sin leer. "
+        }
+        readChat(first.chatKey, lead, inSco, finishSession, onListenAgain)
+    }
+
+    /** Lee lo pendiente de una conversación y ofrece las respuestas cortas. */
+    private fun readChat(
+        chatKey: String,
+        lead: String,
+        inSco: Boolean,
+        finishSession: (MusicReturn, () -> Unit) -> Unit,
+        onListenAgain: (() -> Unit)?
+    ) {
+        val actions = rideActions
+        val messages = actions?.unreadMessages().orEmpty().filter { it.chatKey == chatKey }.takeLast(MAX_MESSAGES_READ)
+        if (actions == null || messages.isEmpty()) {
+            sayAndFinish("Mensajes", "Ese mensaje ya no está.", inSco, finishSession)
+            return
+        }
+        val body = messages.groupBy { it.sender }.entries.joinToString(". ") { (sender, items) ->
+            "$sender dice: " + items.joinToString(". ") { shorten(it.text) }
+        }
+        val spoken = "$lead$body."
+        actions.markRead(chatKey)
+        // El texto del mensaje no se guarda en el historial de comandos.
+        _lastExecution.value = CommandExecutionFeedback("Mensajes", "Mensaje leído.")
+        if (onListenAgain == null || !actions.canReply(chatKey)) {
+            duckingController?.beginInteraction()
+            playFeedback(spoken, inSco) { finishSession(MusicReturn.RESUME) {} }
+            return
+        }
+        askYesNo("$spoken ¿Respondés?", inSco, finishSession, onListenAgain) { finish ->
+            val replies = actions.quickReplies()
+            offerChoices("Responder", replies, inSco, finish, onListenAgain) { index, sco, done ->
+                val sent = actions.reply(chatKey, replies[index])
+                sayAndFinish("Responder", if (sent) "Enviado." else "No pude enviarlo.", sco, done)
+            }
+        }
+    }
+
+    private fun shorten(text: String): String {
+        val clean = text.replace(LINK_REGEX, "un enlace").replace(Regex("\\s+"), " ").trim().trimEnd('.')
+        return if (clean.length <= MAX_MESSAGE_CHARS) clean else clean.take(MAX_MESSAGE_CHARS).substringBeforeLast(' ') + ", y sigue"
     }
 
     /**
@@ -901,7 +1215,13 @@ class VoiceCommandRouter(
         val spoken = options.take(numbers.size).mapIndexed { i, option -> "${numbers[i]}: $option" }
             .joinToString(" ") + " ¿Cuál elegís?"
         _lastExecution.value = CommandExecutionFeedback(title, spoken)
-        pendingChoices = PendingChoice(minOf(options.size, numbers.size), onPick)
+        val count = minOf(options.size, numbers.size)
+        val hint = when (count) {
+            1 -> "Decí uno, o cancelar."
+            2 -> "Decí uno o dos."
+            else -> "Decí uno, dos o tres."
+        }
+        pendingChoices = PendingChoice(count, "¿Cuál elegís? $hint", onPick = onPick)
         pendingChoicesAt = System.currentTimeMillis()
         pendingChoiceRetries = 0
         val started = audioHelper.speak(spoken, useCommunicationChannel = inActiveScoSession) {
@@ -976,6 +1296,19 @@ class VoiceCommandRouter(
 
     companion object {
         private const val TAG = "Vectra.CmdRouter"
+        private const val MAX_MESSAGES_READ = 3
+        private const val MAX_MESSAGE_CHARS = 180
+        private val LINK_REGEX = Regex("https?://\\S+")
+
+        /** Categorías que se pueden pedir sin decir "buscar", por su etiqueta. */
+        private val CATEGORIES = listOf(
+            CopilotCommand.SearchNearby("estación de servicio", "estaciones de servicio", "fuel", "estación de servicio"),
+            CopilotCommand.SearchNearby("café", "cafés", "cafe", "café"),
+            CopilotCommand.SearchNearby("comida", "restaurantes", "restaurant", "restaurante"),
+            CopilotCommand.SearchNearby("cajero", "cajeros", "atm", "cajero automático"),
+            CopilotCommand.SearchNearby("farmacia", "farmacias", "pharmacy", "farmacia")
+        ).associateBy { it.label }
+
         private const val NAV_STARTING_PHRASE = "Iniciando navegación."
         private const val CHOICE_VALID_MS = 45_000L
         private const val MAX_CHOICE_RETRIES = 2

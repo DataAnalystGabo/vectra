@@ -181,7 +181,7 @@ private val TealDim = Color(0xFF3E8287)
 
 /** La condensada gruesa del título del diseño. */
 @OptIn(ExperimentalTextApi::class)
-private val TitleFont = FontFamily(
+internal val TitleFont = FontFamily(
     Font(
         R.font.oswald,
         weight = FontWeight.SemiBold,
@@ -213,7 +213,10 @@ fun MusicPlayerScreen(
     onOpenApp: () -> Unit,
     modifier: Modifier = Modifier,
     readBattery: () -> Int = { -1 },
-    readSignal: () -> Int = { -1 }
+    readSignal: () -> Int = { -1 },
+    /** Con la moto andando no se abre el teclado. */
+    canType: Boolean = true,
+    onTypingBlocked: () -> Unit = {}
 ) {
     var position by remember { mutableStateOf(0L) }
     LaunchedEffect(nowPlaying) {
@@ -223,6 +226,7 @@ fun MusicPlayerScreen(
         }
     }
     var searching by remember { mutableStateOf(false) }
+    LaunchedEffect(canType) { if (!canType) searching = false }
 
     val like = nowPlaying?.extras.orEmpty().firstOrNull {
         (it.label.contains("me gusta", true) && !it.label.contains("no me gusta", true)) ||
@@ -348,7 +352,9 @@ fun MusicPlayerScreen(
 
             val corner = 22f
             HudButton(spec.menu, corner, u, density, "Menú", onBack)
-            HudButton(spec.search, corner, u, density, "Buscar") { searching = true }
+            HudButton(spec.search, corner, u, density, "Buscar") {
+                if (canType) searching = true else onTypingBlocked()
+            }
             HudButton(spec.previous, corner, u, density, "Anterior", onPrevious)
             HudButton(spec.play, corner, u, density, if (playing) "Pausar" else "Reproducir", onPlayPause)
             HudButton(spec.next, corner, u, density, "Siguiente", onNext)
@@ -356,7 +362,7 @@ fun MusicPlayerScreen(
             HudButton(spec.openApp, corner, u, density, "Abrir ${nowPlaying?.appName ?: "app"}", onOpenApp)
         }
 
-        if (searching) {
+        if (searching && canType) {
             SearchOverlay(
                 u = u,
                 textSize = sp(40f),

@@ -159,4 +159,30 @@ class VoiceCommandRouterTest {
         assertEquals(CopilotCommand.PauseMusic, VoiceCommandParser.parse("pausa"))
         assertEquals(CopilotCommand.PlayMusic, VoiceCommandParser.parse("poné música"))
     }
+
+    @Test
+    fun parsesRideAndMessageCommands() {
+        val expected = mapOf(
+            "cuánta nafta me queda" to CopilotCommand.FuelStatus,
+            "autonomía" to CopilotCommand.FuelStatus,
+            "cargué nafta" to CopilotCommand.TankFilled,
+            "tanque lleno" to CopilotCommand.TankFilled,
+            "terminar la navegación" to CopilotCommand.EndNavigation,
+            "cuánto falta" to CopilotCommand.NavigationStatus,
+            "volver al tablero" to CopilotCommand.ShowDashboard,
+            "leer mensajes" to CopilotCommand.ReadMessages,
+            "ver el mapa" to CopilotCommand.OpenMaps
+        )
+        expected.forEach { (phrase, command) -> assertEquals(phrase, command, VoiceCommandParser.parse(phrase)) }
+        assertTrue(VoiceCommandParser.parse("cargar nafta") is CopilotCommand.Navigate)
+    }
+
+    @Test
+    fun parsesYesAndNo() {
+        assertEquals(0, VoiceCommandParser.parseYesNo("sí"))
+        assertEquals(0, VoiceCommandParser.parseYesNo("dale leelo"))
+        assertEquals(VoiceCommandParser.CHOICE_CANCEL, VoiceCommandParser.parseYesNo("no"))
+        assertEquals(null, VoiceCommandParser.parseYesNo("farmacia"))
+        assertTrue(VoiceCommandParser.isStrayAnswer("no"))
+    }
 }

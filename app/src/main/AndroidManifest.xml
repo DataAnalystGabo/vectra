@@ -20,6 +20,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Velocidad y kilómetros con la pantalla de Vectra detrás de Maps. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
 
     <!-- Necesario en Android 11+ para descubrir servicios de voz, TTS y apps de música -->
     <queries>
@@ -72,7 +74,17 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- Permite que el botón de asistente de voz del intercomunicador Bluetooth abra/active Vectra -->
+        </activity>
+
+        <!-- Doble toque del intercomunicador: activa el copiloto sin mostrar nada, para no tapar Maps. -->
+        <activity
+            android:name=".VoiceTriggerActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.intent.action.VOICE_COMMAND" />
 
@@ -114,7 +126,7 @@
             android:directBootAware="true"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="microphone" />
+            android:foregroundServiceType="microphone|location" />
 
         <service
             android:name=".service.WhatsAppListenerService"

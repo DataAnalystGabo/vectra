@@ -131,6 +131,9 @@ class AudioDuckingController(context: Context) {
         }
     }
 
+    /** Hay un turno de voz en curso. */
+    fun isInteractionActive(): Boolean = synchronized(lock) { interactionSessionActive }
+
     /** Inicia (o extiende) un turno de voz: la música se pausa en el acto. */
     fun beginInteraction() {
         synchronized(lock) {
