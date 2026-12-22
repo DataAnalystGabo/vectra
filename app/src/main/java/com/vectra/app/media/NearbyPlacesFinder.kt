@@ -66,7 +66,7 @@ class NearbyPlacesFinder(context: Context) {
             appContext.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     @Suppress("MissingPermission")
-    private fun currentLocation(): Location? {
+    fun currentLocation(): Location? {
         if (!hasPermission()) {
             Log.w(TAG, "Falta el permiso de ubicación.")
             return null

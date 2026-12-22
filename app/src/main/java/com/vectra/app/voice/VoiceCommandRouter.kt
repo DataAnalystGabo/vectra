@@ -959,9 +959,13 @@ class VoiceCommandRouter(
                     return@readResults
                 }
                 sayAndFinish("Navegar", "Te llevo a ${best.spoken()}", inSco, finishSession) {
-                    reader.startNavigation(best.name) { ok ->
-                        if (!ok) mapsController?.navigate(listOfNotNull(best.name, best.address).joinToString(", "))
+                    val tapMaps = {
+                        mapsController?.openMaps()
+                        reader.startNavigation(best.name) { ok ->
+                            if (!ok) mapsController?.navigate(listOfNotNull(best.name, best.address).joinToString(", "))
+                        }
                     }
+                    if (best.address == null || mapsController?.navigateInside(best.address, best.meters(), tapMaps) != true) tapMaps()
                 }
             }
         }
@@ -1162,16 +1166,21 @@ class VoiceCommandRouter(
                             val picked = results[index]
                             playFeedback(NAV_STARTING_PHRASE, inSco) {
                                 finish(MusicReturn.RESUME) {
-                                    mapsController?.openMaps()
-                                    reader.startNavigation(picked.name) { ok ->
-                                        _lastExecution.value = CommandExecutionFeedback(
-                                            "Navegar",
-                                            if (ok) "Navegando a ${picked.name}." else "No pude tocar la pantalla de Maps; abro la navegación directa."
-                                        )
-                                        if (!ok) {
-                                            mapsController?.navigate(listOfNotNull(picked.name, picked.address).joinToString(", "))
+                                    val tapMaps = {
+                                        mapsController?.openMaps()
+                                        reader.startNavigation(picked.name) { ok ->
+                                            _lastExecution.value = CommandExecutionFeedback(
+                                                "Navegar",
+                                                if (ok) "Navegando a ${picked.name}." else "No pude tocar la pantalla de Maps; abro la navegación directa."
+                                            )
+                                            if (!ok) {
+                                                mapsController?.navigate(listOfNotNull(picked.name, picked.address).joinToString(", "))
+                                            }
                                         }
                                     }
+                                    if (picked.address == null ||
+                                        mapsController?.navigateInside(picked.address, picked.meters(), tapMaps) != true
+                                    ) tapMaps()
                                 }
                             }
                         }

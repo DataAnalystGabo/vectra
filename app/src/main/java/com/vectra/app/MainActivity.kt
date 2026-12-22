@@ -322,6 +322,11 @@ class MainActivity : ComponentActivity() {
                             val choices by engine.router.choices.collectAsState()
                             val interacting by engine.ducking.interacting.collectAsState()
                             val demo by engine.brainDemo.collectAsState()
+                            val hasMap by engine.navigator.active.collectAsState()
+                            // Google pide aceptar sus condiciones una sola vez.
+                            LaunchedEffect(isActivityResumed) {
+                                if (isActivityResumed && !rideState.moving) engine.navigator.askTerms(this@MainActivity)
+                            }
                             val status = displayedVoiceState.status
                             // El error se muestra un momento y vuelve al reposo.
                             var errorShown by remember { mutableStateOf(false) }
@@ -356,29 +361,29 @@ class MainActivity : ComponentActivity() {
                             MainScreen(
                                 mood = mood,
                                 level = { if (audioState.isSpeaking) audioState.speechAmplitude else displayedVoiceState.audioLevel },
-                                caption = when (mood) {
-                                    BrainMood.Rest, BrainMood.Speaking -> ""
-                                    BrainMood.Listening -> displayedVoiceState.partialText.ifBlank { mood.label }
-                                    else -> mood.label
-                                },
                                 ride = rideState,
                                 guidance = guidance,
+                                hasMap = hasMap,
                                 nowPlaying = nowPlaying,
                                 choices = choices,
                                 helmetConnected = bluetoothState.isIntercomConnected,
                                 demo = demo,
                                 menuOpen = menuOpen && !rideState.moving,
-                                menu = listOf(
+                                menu = listOfNotNull(
+                                    MenuEntry("Terminar navegación", highlighted = true, onClick = {
+                                        menuOpen = false
+                                        if (!MapsGuidance.exit()) engine.say("No pude terminar la navegación.")
+                                    }).takeIf { guidance != null },
                                     MenuEntry("Mapa", open(RideLauncherController.PKG_MAPS)),
                                     MenuEntry("Música", open(RideLauncherController.PKG_MUSIC)),
                                     MenuEntry("WhatsApp", open(RideLauncherController.PKG_WHATSAPP)),
                                     MenuEntry("Teléfono", open(RideLauncherController.PKG_DIALER)),
-                                    MenuEntry("Configuración") {
+                                    MenuEntry("Configuración", {
                                         menuOpen = false
                                         engine.audio.ensureEngineLoaded()
                                         engine.screen.value = CopilotScreen.Settings
-                                    },
-                                    MenuEntry("Cerrar") { menuOpen = false }
+                                    }),
+                                    MenuEntry("Cerrar", { menuOpen = false })
                                 ),
                                 onTalk = {
                                     if (demo) engine.brainDemo.value = false else toggleVoiceListening()

@@ -43,7 +43,9 @@ data class NowPlaying(
     val canSeek: Boolean,
     val liked: Boolean,
     val extras: List<PlayerExtra>,
-    val upNext: String?
+    val upNext: String?,
+    val album: String = "",
+    val year: String = ""
 ) {
     fun positionNow(): Long {
         if (!isPlaying) return positionMs
@@ -637,7 +639,9 @@ class MusicControllerHelper(context: Context) {
                 it.isRated && it.ratingStyle == android.media.Rating.RATING_THUMB_UP_DOWN && it.isThumbUp
             } == true,
             extras = state?.customActions.orEmpty().map { PlayerExtra(it.action, it.name?.toString().orEmpty()) },
-            upNext = next?.let { listOfNotNull(it.title, it.subtitle).joinToString(" · ") }?.takeIf { it.isNotBlank() }
+            upNext = next?.let { listOfNotNull(it.title, it.subtitle).joinToString(" · ") }?.takeIf { it.isNotBlank() },
+            album = metadata.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty(),
+            year = metadata.getLong(MediaMetadata.METADATA_KEY_YEAR).takeIf { it > 0 }?.toString().orEmpty()
         )
     }
 

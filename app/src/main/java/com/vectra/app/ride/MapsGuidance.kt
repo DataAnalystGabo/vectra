@@ -100,13 +100,46 @@ object MapsGuidance {
     val guidance: StateFlow<Guidance?> = _guidance.asStateFlow()
 
     private var exitAction: PendingIntent? = null
+    private var exitRequestedAt = -END_GRACE_MS
     private val endRunnable = Runnable {
         exitAction = null
         _guidance.value = null
         Log.i(TAG, "Navegación terminada.")
     }
 
+    /** Cómo terminar la navegación propia; null si la que guía es la app Google Maps. */
+    private var ownStop: (() -> Unit)? = null
+
+    /** Desde acá guía la navegación propia: el aviso de Google Maps se ignora. */
+    fun takeOver(stop: () -> Unit) {
+        handler.removeCallbacks(endRunnable)
+        // Si Google Maps ya estaba navegando, hablarían las dos.
+        if (ownStop == null && exitAction != null) {
+            exit()
+            exitAction = null
+            _guidance.value = null
+        }
+        ownStop = stop
+    }
+
+    fun publish(context: Context, guidance: Guidance) {
+        if (ownStop == null) return
+        if (_guidance.value == null) Log.i(TAG, "Navegación propia en curso.")
+        _guidance.value = guidance
+        GuidanceLog.write(
+            context, guidance.distanceText, guidance.instruction,
+            "${guidance.remainingTime} · ${guidance.remainingDistance} · ${guidance.arrival}", null
+        )
+    }
+
+    fun release() {
+        if (ownStop == null) return
+        ownStop = null
+        endRunnable.run()
+    }
+
     fun onPosted(context: Context, sbn: StatusBarNotification) {
+        if (ownStop != null) return
         val notification = sbn.notification ?: return
         if (notification.category != Notification.CATEGORY_NAVIGATION) return
         val extras = notification.extras ?: return
@@ -147,13 +180,21 @@ object MapsGuidance {
 
     /** Maps a veces retira y vuelve a publicar el aviso: se espera antes de darla por terminada. */
     fun onRemoved() {
+        if (ownStop != null) return
         handler.removeCallbacks(endRunnable)
-        handler.postDelayed(endRunnable, END_GRACE_MS)
+        // Si la terminó el usuario no hay nada que esperar.
+        val asked = SystemClock.elapsedRealtime() - exitRequestedAt < END_GRACE_MS
+        handler.postDelayed(endRunnable, if (asked) 0L else END_GRACE_MS)
     }
 
-    /** Toca "Salir de la navegación" en el aviso de Maps. */
+    /** Termina la navegación: la propia, o tocando "Salir de la navegación" en el aviso de Maps. */
     fun exit(): Boolean = try {
+        ownStop?.let {
+            it()
+            return true
+        }
         val action = exitAction
+        exitRequestedAt = SystemClock.elapsedRealtime()
         action?.send()
         action != null
     } catch (e: PendingIntent.CanceledException) {

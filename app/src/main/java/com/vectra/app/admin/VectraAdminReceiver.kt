@@ -76,6 +76,13 @@ class MaintenanceReceiver : BroadcastReceiver() {
         intent.getStringExtra("guide")?.split("|")?.let { parts ->
             if (parts.size < 3) MapsGuidance.onRemoved() else MapsGuidance.simulate(parts[0], parts[1], parts[2])
         }
+        // Ruta propia simulada: "lat,lon>lat,lon"; vacío la termina.
+        intent.getStringExtra("route")?.let { route ->
+            val points = route.split(">").mapNotNull { com.vectra.app.ride.NavText.coordinates(it) }
+                .map { com.google.android.gms.maps.model.LatLng(it.first, it.second) }
+            if (points.size == 2) engine.navigator.simulate(points[0], points[1], intent.getFloatExtra("pace", 1f))
+            else engine.navigator.stop()
+        }
         intent.getStringExtra("say")?.let { engine.simulateTranscript(it) }
         val text = intent.getStringExtra("text") ?: return
         engine.allowPromptsWithoutIntercom = true

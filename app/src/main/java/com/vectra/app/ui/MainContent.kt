@@ -1,35 +1,25 @@
 package com.vectra.app.ui
 
-/** Qué acompaña al cerebro en cada momento. Sin Android, para poder probarlo. */
-data class MainContent(
-    val maneuver: Boolean,
-    /** Hay navegación, pero Maps dejó de actualizarla: mejor decirlo que mostrar un dato viejo. */
-    val guidanceLost: Boolean,
-    val speed: Boolean,
-    val musicCard: Boolean,
-    val progress: Boolean,
-    /** Navegando, el tema solo se muestra unos segundos al cambiar. */
-    val trackNotice: Boolean
-) {
+/** Qué ocupa la pantalla en cada momento. Sin Android, para poder probarlo. */
+enum class MainContent {
+    /** Nada en curso: solo la hora, la batería y el haz. */
+    Idle,
+    /** Andando sin ruta ni música. */
+    Speed,
+    /** Música sin ruta: la tarjeta grande. */
+    Music,
+    /** Ruta en curso: ocupa toda la pantalla y la música pasa a segundo plano. */
+    Route,
+    /** Hay ruta, pero dejó de actualizarse: mejor decirlo que mostrar un dato viejo. */
+    RouteLost;
+
     companion object {
-        fun of(
-            navigating: Boolean,
-            stale: Boolean,
-            moving: Boolean,
-            hasMusic: Boolean,
-            trackJustChanged: Boolean,
-            nearTurn: Boolean
-        ): MainContent {
-            val speed = moving || navigating
-            val card = hasMusic && !navigating
-            return MainContent(
-                maneuver = navigating && !stale,
-                guidanceLost = navigating && stale,
-                speed = speed,
-                musicCard = card,
-                progress = card && !speed,
-                trackNotice = hasMusic && navigating && trackJustChanged && !nearTurn
-            )
+        fun of(navigating: Boolean, stale: Boolean, moving: Boolean, hasMusic: Boolean): MainContent = when {
+            navigating && stale -> RouteLost
+            navigating -> Route
+            hasMusic -> Music
+            moving -> Speed
+            else -> Idle
         }
     }
 }

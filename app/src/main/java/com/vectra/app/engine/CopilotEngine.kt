@@ -20,6 +20,7 @@ import com.vectra.app.ride.GuidanceParser
 import com.vectra.app.ride.MapsGuidance
 import com.vectra.app.ride.RideMonitor
 import com.vectra.app.ride.RidePrefs
+import com.vectra.app.ride.VectraNavigator
 import com.vectra.app.service.WhatsAppListenerService
 import com.vectra.app.service.WhatsAppMessage
 import com.vectra.app.voice.InboxMessage
@@ -58,6 +59,8 @@ class CopilotEngine private constructor(private val app: Context) {
     val music = MusicControllerHelper(app)
     val maps = MapsNavigationHelper(app)
     val ride = RideMonitor(app, prefs)
+    private val places = NearbyPlacesFinder(app)
+    val navigator = VectraNavigator(app as android.app.Application, prefs, places::currentLocation)
     val voskModel = VoskModelManager(app)
 
     /** Pantalla de Vectra a mostrar. Está acá para que la voz y la ruta puedan cambiarla. */
@@ -105,7 +108,7 @@ class CopilotEngine private constructor(private val app: Context) {
                 g.remainingDistance.takeIf { it.isNotEmpty() }?.let { "Faltan ${spokenUnits(it)}" },
                 g.arrival.takeIf { it.isNotEmpty() }?.let { "llegás a las $it" }
             )
-            return if (parts.isEmpty()) "Maps no me dice cuánto falta." else parts.joinToString(", ") + "."
+            return if (parts.isEmpty()) "No tengo el dato de cuánto falta." else parts.joinToString(", ") + "."
         }
 
         override fun fuelStatus(): String = ride.state.value.fuel.spoken()
@@ -131,7 +134,7 @@ class CopilotEngine private constructor(private val app: Context) {
         audioHelper = audio,
         duckingController = ducking,
         mapsController = maps,
-        placesFinder = NearbyPlacesFinder(app),
+        placesFinder = places,
         rideActions = rideActions
     )
 
@@ -186,12 +189,17 @@ class CopilotEngine private constructor(private val app: Context) {
         voice.setStandbyPaused(true)
         if (useFastVoskOnIntercom) voskModel.ensureModelReady()
         ride.start()
+        maps.ownNavigation = navigator::navigate
+        scope.launch {
+            // El mapa vive en Vectra: al arrancar la ruta tiene que estar a la vista.
+            navigator.active.collect { if (it) showScreen(CopilotScreen.Home) }
+        }
         scope.launch {
             voskModel.state.collect { if (it is VoskModelState.Ready) vosk.preloadModel(it.modelPath) }
         }
         scope.launch {
             MapsGuidance.guidance.map { it != null }.distinctUntilChanged().collectLatest { navigating ->
-                if (!navigating || !prefs.autoDashboard) return@collectLatest
+                if (!navigating || navigator.active.value || !prefs.autoDashboard) return@collectLatest
                 // Un momento para ver la ruta elegida en Maps; después sigue Vectra.
                 delay(SHOW_ROUTE_MS)
                 showScreen(CopilotScreen.Home)

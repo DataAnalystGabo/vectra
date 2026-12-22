@@ -60,6 +60,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Vectra">
 
+        <meta-data
+            android:name="com.google.android.geo.API_KEY"
+            android:value="${MAPS_API_KEY}" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -127,6 +131,11 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="microphone|location" />
+
+        <!-- Recibe las novedades de la ruta del SDK de navegación, dentro de la propia app. -->
+        <service
+            android:name=".service.NavUpdatesService"
+            android:exported="false" />
 
         <service
             android:name=".service.WhatsAppListenerService"

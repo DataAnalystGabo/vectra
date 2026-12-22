@@ -7,34 +7,24 @@ import org.junit.Test
 
 class MainContentTest {
     private fun content(
-        navigating: Boolean = false, stale: Boolean = false, moving: Boolean = false,
-        hasMusic: Boolean = false, changed: Boolean = false, near: Boolean = false
-    ) = MainContent.of(navigating, stale, moving, hasMusic, changed, near)
+        navigating: Boolean = false, stale: Boolean = false, moving: Boolean = false, hasMusic: Boolean = false
+    ) = MainContent.of(navigating, stale, moving, hasMusic)
 
     @Test
-    fun `detenido y sin nada queda solo el cerebro`() {
-        assertEquals(MainContent(false, false, false, false, false, false), content())
+    fun `la ruta ocupa la pantalla aunque haya musica`() {
+        assertEquals(MainContent.Route, content(navigating = true, moving = true, hasMusic = true))
     }
 
     @Test
-    fun `la musica se ve completa solo sin navegacion`() {
-        assertTrue(content(hasMusic = true).let { it.musicCard && it.progress && !it.speed })
-        assertTrue(content(hasMusic = true, moving = true).let { it.musicCard && !it.progress && it.speed })
-        assertFalse(content(hasMusic = true, navigating = true).musicCard)
+    fun `sin ruta manda la musica y despues la velocidad`() {
+        assertEquals(MainContent.Music, content(moving = true, hasMusic = true))
+        assertEquals(MainContent.Speed, content(moving = true))
+        assertEquals(MainContent.Idle, content())
     }
 
     @Test
-    fun `navegando el tema aparece al cambiar pero nunca cerca de un giro`() {
-        assertFalse(content(navigating = true, hasMusic = true).trackNotice)
-        assertTrue(content(navigating = true, hasMusic = true, changed = true).trackNotice)
-        assertFalse(content(navigating = true, hasMusic = true, changed = true, near = true).trackNotice)
-    }
-
-    @Test
-    fun `un dato viejo de Maps no se muestra como maniobra`() {
-        val lost = content(navigating = true, stale = true, moving = true)
-        assertTrue(lost.guidanceLost)
-        assertFalse(lost.maneuver)
+    fun `un dato viejo no se muestra como maniobra`() {
+        assertEquals(MainContent.RouteLost, content(navigating = true, stale = true, moving = true))
     }
 
     @Test

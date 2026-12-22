@@ -1,7 +1,16 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+// La clave vive en secrets.properties (raíz del proyecto), que git ignora.
+val mapsApiKey: String = providers
+    .fileContents(rootProject.layout.projectDirectory.file("secrets.properties"))
+    .asText
+    .map { text -> Properties().apply { load(text.reader()) }.getProperty("MAPS_API_KEY").orEmpty().trim() }
+    .getOrElse("")
 
 android {
     namespace = "com.vectra.app"
@@ -15,6 +24,7 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"
+        manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -35,6 +45,7 @@ android {
         }
     }
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
@@ -58,6 +69,8 @@ dependencies {
     implementation(libs.vosk.android) {
         artifact { type = "aar" }
     }
+    implementation(libs.google.navigation)
+    coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

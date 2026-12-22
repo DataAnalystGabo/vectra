@@ -19,5 +19,8 @@ local.properties
 .kotlin/
 /.idea/deploymentTargetSelector.xml
 /.idea/modules/
+
+# Clave de Google Maps Platform: nunca al repositorio
+/secrets.properties
 *.keystore
 *.jks

@@ -208,10 +208,10 @@ fun CopilotDashboardScreen(
             item(key = "brain") {
                 SectionCard(title = "Pantalla principal", badgeText = "Sin botones", badgePositive = true) {
                     Text(
-                        text = "Tocar: hablar o cortar. Deslizar: cambiar de tema. Mantener apretado: menú, con la moto detenida.",
+                        text = "Tocar: hablar o cortar. Deslizar a los costados: cambiar de tema. Mantener apretado: menú, con la moto detenida.",
                         style = MaterialTheme.typography.bodySmall
                     )
-                    TextButton(onClick = onShowMoods) { Text("Ver los estados del cerebro") }
+                    TextButton(onClick = onShowMoods) { Text("Ver los estados del copiloto") }
                 }
             }
 
@@ -891,11 +891,23 @@ private fun RideSection(
     onFuelChanged: () -> Unit
 ) {
     var autoDashboard by remember { mutableStateOf(prefs.autoDashboard) }
+    var ownNavigation by remember { mutableStateOf(prefs.ownNavigation) }
     SectionCard(
         title = "Ruta y nafta",
         badgeText = if (fuel.configured) "Quedan ~${fuel.remainingKm} km" else "Falta la autonomía",
         badgePositive = fuel.configured && !fuel.low
     ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Navegar dentro de Vectra (si no, con Google Maps)",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f)
+            )
+            Switch(checked = ownNavigation, onCheckedChange = {
+                ownNavigation = it
+                prefs.ownNavigation = it
+            })
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = "Al navegar, volver solo de Maps a Vectra",

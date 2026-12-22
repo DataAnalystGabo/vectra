@@ -22,6 +22,11 @@ class RidePrefs(context: Context) {
         get() = prefs.getBoolean("auto_dashboard", true)
         set(value) = prefs.edit().putBoolean("auto_dashboard", value).apply()
 
+    /** Navegar dentro de Vectra, con el mapa de Google; si no, en la app Google Maps. */
+    var ownNavigation: Boolean
+        get() = prefs.getBoolean("own_navigation", true)
+        set(value) = prefs.edit().putBoolean("own_navigation", value).apply()
+
     var announceMode: AnnounceMode
         get() = AnnounceMode.entries.getOrElse(prefs.getInt("announce_mode", 1)) { AnnounceMode.PRIORITY }
         set(value) = prefs.edit().putInt("announce_mode", value.ordinal).apply()

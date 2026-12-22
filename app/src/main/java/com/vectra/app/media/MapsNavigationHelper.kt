@@ -24,6 +24,9 @@ class MapsNavigationHelper(context: Context) {
     private val keyguardManager =
         appContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
 
+    /** Navegación dentro de Vectra; devuelve false si no está disponible (ver VectraNavigator). */
+    var ownNavigation: ((query: String, expectedMeters: Int?, onFailed: () -> Unit) -> Boolean)? = null
+
     fun homeAddress(): String? = prefs.getString(PREF_HOME, null)?.trim()?.takeIf { it.isNotEmpty() }
 
     fun workAddress(): String? = prefs.getString(PREF_WORK, null)?.trim()?.takeIf { it.isNotEmpty() }
@@ -49,7 +52,14 @@ class MapsNavigationHelper(context: Context) {
      * [MapsLaunchActivity], que enciende la pantalla y abre Maps por encima del bloqueo, en lugar
      * de un startActivity directo que Android diferiría hasta que el usuario desbloquee.
      */
-    fun navigate(query: String): Boolean {
+    fun navigate(query: String, expectedMeters: Int? = null): Boolean =
+        ownNavigation?.invoke(query, expectedMeters) { navigateWithMaps(query) } == true || navigateWithMaps(query)
+
+    /** Solo con la navegación propia; false si hay que seguir con la app Google Maps. */
+    fun navigateInside(query: String, expectedMeters: Int?, onFailed: () -> Unit): Boolean =
+        ownNavigation?.invoke(query, expectedMeters, onFailed) == true
+
+    private fun navigateWithMaps(query: String): Boolean {
         val navUri = "google.navigation:q=${Uri.encode(query)}"
         return try {
             val launcher = Intent(appContext, MapsLaunchActivity::class.java)
