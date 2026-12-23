@@ -1775,6 +1775,8 @@ class AudioHelper(
             "Música en pausa.",
             "Siguiente.",
             "Anterior.",
+            "Listo, guardada.",
+            "Ya la tenías guardada.",
             "Te escucho.",
             "Pausado.",
             "Reproduciendo.",

@@ -1,6 +1,8 @@
 package com.vectra.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -17,20 +19,27 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
@@ -51,10 +61,18 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -62,6 +80,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import com.vectra.app.media.NowPlaying
 import com.vectra.app.ride.Guidance
 import com.vectra.app.ride.GuidanceParser
@@ -71,7 +91,11 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.PI
+import kotlin.math.sin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withContext
 
 private val Sky = Color(0xFF3CC8FF)
 private val Soft = Color(0xFF9AA7B3)
@@ -81,7 +105,31 @@ private val Glass = Color(0xFF0E151D)
 private val GlassLine = Color(0xFF34434F)
 private val Panel = Brush.linearGradient(listOf(Color(0xFF1B252F), Color(0xFF0D141C), Color(0xFF111C25)))
 private val Track = Color(0xFF1F3344)
-private val Fill = Brush.horizontalGradient(listOf(Color(0xFF1E8BF0), Color(0xFF4FD8FF)))
+private val Connected = Color(0xFF35D07F)
+private val Disconnected = Color(0xFFFF5A52)
+
+/** Vidrio de la tarjeta de música: luz en dos esquinas opuestas y casi negro en el medio. */
+private val CardStops = listOf(
+    0f to Color(0xFF1C252F),
+    0.20f to Color(0xFF151D28),
+    0.38f to Color(0xFF0C1118),
+    0.62f to Color(0xFF0C1016),
+    0.77f to Color(0xFF101922),
+    1f to Color(0xFF17232F)
+)
+
+/** Cuánto toma cada punto del color de la tapa: se nota en las esquinas y casi nada en el medio. */
+private val TintAmount = listOf(0.70f, 0.60f, 0.35f, 0.35f, 0.55f, 0.70f)
+
+/**
+ * A 45° en cualquier proporción: el degradado común sigue la diagonal y se aplasta en la tarjeta alta.
+ * [strength] (0 a 1) es cuánto del color de la tapa se mezcla.
+ */
+private fun Modifier.cardGlass(tint: () -> Color, strength: () -> Float) = graphicsLayer {}.drawBehind {
+    val reach = (size.width + size.height) / 2f
+    val stops = CardStops.mapIndexed { i, (at, color) -> at to color.tinted(tint(), TintAmount[i] * strength()) }
+    drawRect(Brush.linearGradient(*stops.toTypedArray(), start = Offset.Zero, end = Offset(reach, reach)))
+}
 
 /** Una entrada del menú que aparece al mantener apretado, con la moto detenida. */
 class MenuEntry(
@@ -93,9 +141,10 @@ class MenuEntry(
 
 /**
  * La pantalla de Vectra. Abajo, siempre, el haz de luz del copiloto; arriba, una sola cosa: la ruta
- * si se está navegando, y si no la música. Sin botones a la vista: tocar es hablar (o cortar),
- * deslizar a los costados cambia de tema y mantener apretado abre el menú. No se escribe lo que se
- * dice ni el estado: para eso están la voz y el color.
+ * si se está navegando, y si no la música, que queda fija aunque esté en pausa. La tarjeta de música
+ * es un solo botón: tocarla pausa o reanuda y deslizarla cambia de tema. Afuera, tocar es hablar.
+ * Durante un turno de voz tocar en cualquier lado lo corta. Mantener apretado abre el menú. No se
+ * escribe lo que se dice ni el estado: para eso están la voz y el color.
  */
 @Composable
 fun MainScreen(
@@ -105,16 +154,22 @@ fun MainScreen(
     guidance: Guidance?,
     /** La ruta es propia y hay mapa para mostrar; si no, la guía viene de Google Maps. */
     hasMap: Boolean,
-    nowPlaying: NowPlaying?,
+    /** Se lee solo en las piezas que lo dibujan. */
+    nowPlaying: State<NowPlaying?>,
     /** Opciones que Vectra acaba de leer; vacío si no hay ninguna pregunta. */
     choices: List<String>,
     helmetConnected: Boolean,
+    helmetName: String,
+    /** Hay un turno de voz en curso: la música está en pausa por eso y tocar lo corta. */
+    inTurn: Boolean,
     demo: Boolean,
     menuOpen: Boolean,
     menu: List<MenuEntry>,
     onTalk: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
+    onPlayPause: () -> Unit,
+    onLike: () -> Unit,
     onOpenMenu: () -> Unit,
     onCloseMenu: () -> Unit,
     onChoicesExpired: () -> Unit,
@@ -143,18 +198,44 @@ fun MainScreen(
             stale = true
         }
     }
-    // La música se pausa mientras se habla: la tarjeta no tiene que parpadear por eso.
-    val playing = nowPlaying?.isPlaying == true
-    var musicVisible by remember { mutableStateOf(playing) }
-    LaunchedEffect(playing, mood) {
-        if (playing) {
-            musicVisible = true
-        } else if (mood == BrainMood.Rest) {
-            delay(PAUSED_CARD_MS)
-            musicVisible = false
+    val hasTrack by remember(nowPlaying) { derivedStateOf { nowPlaying.value?.title?.isNotBlank() == true } }
+    // La música se pausa mientras se habla y tarda en volver: la tarjeta no tiene que parpadear por
+    // eso. Solo un toque se refleja en el acto.
+    var shownPlaying by remember { mutableStateOf(nowPlaying.value?.isPlaying == true) }
+    var touched by remember { mutableStateOf(false) }
+    val turnOpen by rememberUpdatedState(inTurn)
+    LaunchedEffect(nowPlaying) {
+        snapshotFlow { (nowPlaying.value?.isPlaying == true) to turnOpen }.collectLatest { (playing, talking) ->
+            if (playing) {
+                shownPlaying = true
+            } else if (!talking) {
+                if (!touched) delay(PAUSE_SETTLE_MS)
+                shownPlaying = false
+            }
+            touched = false
         }
     }
-    val track = nowPlaying?.takeIf { musicVisible && it.title.isNotBlank() }
+    // Todo lo que sigue se lee al dibujar: mientras se anima no se vuelve a componer nada.
+    val motion = rememberMusicMotion()
+    val dim = rememberSmooth(tween(900, easing = FastOutSlowInEasing)) { if (shownPlaying) 0f else 1f }
+    val iconPaused = rememberSmooth(tween(420, easing = FastOutSlowInEasing)) { if (shownPlaying) 0f else 1f }
+    val songText = rememberSongSwap(nowPlaying, motion)
+    val cover = rememberCoverSwap(nowPlaying, motion)
+    val coverTint = rememberCoverTint(nowPlaying)
+    // Sin color propio se apaga el tinte, no se funde a negro.
+    val lastTint = remember { mutableStateOf(Color.Black) }
+    LaunchedEffect(coverTint) { snapshotFlow { coverTint.value }.collectLatest { if (it != null) lastTint.value = it } }
+    val tint = rememberSmoothColor(tween(1_100, easing = FastOutSlowInEasing)) { lastTint.value }
+    val tinted = rememberSmooth(tween(1_100, easing = FastOutSlowInEasing)) { if (coverTint.value == null) 0f else 1f }
+    val likedFill = rememberSmooth(tween(420, easing = FastOutSlowInEasing)) { if (nowPlaying.value?.liked == true) 1f else 0f }
+    // Entre un tema y otro la app retira un instante el "Me gusta": el corazón no parpadea por eso.
+    var canLike by remember { mutableStateOf(nowPlaying.value?.canLike == true) }
+    LaunchedEffect(nowPlaying) {
+        snapshotFlow { nowPlaying.value?.canLike == true }.collectLatest {
+            if (!it) delay(LIKE_SETTLE_MS)
+            canLike = it
+        }
+    }
     val choicesExpired by rememberUpdatedState(onChoicesExpired)
     LaunchedEffect(choices, mood) {
         if (choices.isNotEmpty() && mood == BrainMood.Rest) {
@@ -180,14 +261,29 @@ fun MainScreen(
         guidance?.instruction, guidance?.distanceMeters,
         GuidanceParser.isNearTurn(guidance?.distanceMeters, ride.speedKmh)
     ) && !stale
-    val content = MainContent.of(guidance != null, stale, ride.moving, track != null)
+    val content = MainContent.of(guidance != null, stale, hasTrack)
 
     val talk by rememberUpdatedState(onTalk)
     val openMenu by rememberUpdatedState(onOpenMenu)
     val next by rememberUpdatedState(onNext)
     val previous by rememberUpdatedState(onPrevious)
 
-    BoxWithConstraints(modifier.fillMaxSize().background(Color.Black)) {
+    val playPause by rememberUpdatedState(onPlayPause)
+    val cutsTurn by rememberUpdatedState(inTurn || demo)
+    val tapMusic = {
+        if (cutsTurn) {
+            talk()
+        } else {
+            touched = true
+            motion.tap()
+            playPause()
+        }
+    }
+
+    // Los gestos generales van en el fondo: lo que toman la tarjeta o el corazón no llega hasta acá.
+    val gestures = Modifier.pointerInput(Unit) { detectTapGestures(onTap = { talk() }, onLongPress = { openMenu() }) }
+
+    BoxWithConstraints(modifier.fillMaxSize().background(Color.Black).then(gestures)) {
         val landscape = maxWidth > maxHeight
         val density = LocalDensity.current
         // Unidad de los diseños: 672 en el lado corto.
@@ -208,6 +304,10 @@ fun MainScreen(
                 overflow = TextOverflow.Ellipsis, modifier = modifier
             )
         }
+
+        val musicTouch = Modifier.musicGestures(
+            motion, SWIPE_UNITS * unitPx, onTap = tapMusic, onLongPress = { openMenu() }, onNext = { next() }, onPrevious = { previous() }
+        )
 
         // ---- Piezas de la ruta ----
 
@@ -296,22 +396,29 @@ fun MainScreen(
         // ---- Piezas de la música ----
 
         @Composable
-        fun Progress(song: NowPlaying, times: Float) {
+        fun Progress(times: Float) {
+            val song = nowPlaying.value?.takeIf { it.durationMs > 0 } ?: return
             var position by remember { mutableLongStateOf(song.positionNow()) }
             LaunchedEffect(song) {
+                // Al cambiar de tema llega por un instante la posición del anterior: un salto se
+                // muestra recién cuando se sostiene.
+                if (abs(song.positionNow() - position) > 1_500) delay(JUMP_SETTLE_MS)
                 while (true) {
                     position = song.positionNow()
                     if (!song.isPlaying) break
                     delay(1_000)
                 }
             }
-            val shape = RoundedCornerShape(u * 4f)
+            // El segundero avanza de a pasos invisibles; al cambiar de tema, la barra se desliza.
+            val target = (position.toFloat() / song.durationMs).coerceIn(0f, 1f)
+            val fraction = remember { Animatable(target) }
+            LaunchedEffect(target) {
+                if (abs(target - fraction.value) < 0.03f) fraction.snapTo(target)
+                else withContext(FullMotion) { fraction.animateTo(target, tween(650, easing = FastOutSlowInEasing)) }
+            }
             Column(Modifier.fillMaxWidth()) {
-                Box(Modifier.fillMaxWidth().height(u * 8f).clip(shape).background(Track)) {
-                    Box(
-                        Modifier.fillMaxHeight().fillMaxWidth((position.toFloat() / song.durationMs).coerceIn(0f, 1f))
-                            .clip(shape).background(Fill)
-                    )
+                Canvas(Modifier.fillMaxWidth().height(u * 8f).ownLayer(u * 14f)) {
+                    progressBar(14f * unitPx, unitPx, fraction.value, dim.value)
                 }
                 Row(Modifier.fillMaxWidth().padding(top = u * 10f), horizontalArrangement = Arrangement.SpaceBetween) {
                     Label(clock(position), times, Dim)
@@ -321,87 +428,154 @@ fun MainScreen(
         }
 
         @Composable
-        fun Cover(song: NowPlaying, modifier: Modifier) {
+        fun Cover(modifier: Modifier) {
             val shape = RoundedCornerShape(u * 14f)
-            Box(modifier.clip(shape).background(Color(0xFF0A1017)).border(u * 1.5f, GlassLine, shape)) {
-                val art = remember(song.art) { song.art?.asImageBitmap() }
-                if (art != null) Image(art, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Canvas(modifier.graphicsLayer { this.shape = shape; clip = true }.border(u * 1.5f, GlassLine, shape)) {
+                drawRect(Color(0xFF0A1017))
+                val shown = cover.progress
+                cover.previous?.let { cropped(it, 0f, 1f) }
+                cover.current?.let { cropped(it, -cover.side * (1f - shown) * 0.08f * size.width, shown) }
+                drawRect(Color.Black, alpha = 0.55f * dim.value)
             }
         }
 
-        @Composable
-        fun Heart(modifier: Modifier) = Canvas(modifier.size(u * 40f, u * 36f)) {
-            drawPath(heart(size), Sky)
+        /** Sale y entra al cambiar de tema, corriéndose apenas hacia el lado del gesto. */
+        fun Modifier.songText(fades: Boolean = false) = graphicsLayer {
+            alpha = songText.alpha * if (fades) 1f - 0.4f * dim.value else 1f
+            translationX = songText.shift * 26f * unitPx
+            compositingStrategy = CompositingStrategy.ModulateAlpha
         }
 
-        /** Título, artista, disco, avance y lo que sigue. */
+        /**
+         * Ocupa solo lo que mide el corazón, para que quede a la altura del título y al ras de la tapa
+         * y la barra. La zona de toque lo desborda parejo hacia todos lados.
+         */
         @Composable
-        fun SongDetails(song: NowPlaying, modifier: Modifier) {
-            Column(modifier) {
-                Row {
-                    Label(song.title.uppercase(), 44f, Color.White, Modifier.weight(1f), lines = 2, weight = FontWeight.Bold)
-                    if (song.liked) Heart(Modifier.padding(start = u * 16f, top = u * 0f).offset(y = u * 8f))
+        fun LikeButton() = Box(Modifier.size(u * 40f, u * 35f), contentAlignment = Alignment.Center) {
+            val liked by remember { derivedStateOf { nowPlaying.value?.liked == true } }
+            Box(
+                Modifier.requiredSize(u * 116f).clip(CircleShape).clickable(role = Role.Button, onClick = onLike)
+                    .semantics { contentDescription = if (liked) "Quitar me gusta" else "Me gusta" }.graphicsLayer {
+                        // Un latido al marcarlo.
+                        val beat = 1f + 0.22f * sin(PI.toFloat() * likedFill.value)
+                        scaleX = beat
+                        scaleY = beat
+                    }.drawBehind {
+
+                val line = 3.5f * unitPx
+                val shape = Size(40f * unitPx - line, 35f * unitPx - line)
+                translate((size.width - shape.width) / 2f, (size.height - shape.height) / 2f) {
+                    val path = heart(shape)
+                    for (glow in 1..3) drawPath(path, Sky.copy(alpha = 0.06f), style = Stroke(line + glow * 3f * unitPx))
+                    if (likedFill.value > 0f) drawPath(path, Sky, alpha = likedFill.value)
+                    drawPath(path, Sky, style = Stroke(line))
                 }
-                Label(song.artist.uppercase(), 32f, Color(0xFFA9BBCB), Modifier.padding(top = u * 6f))
+            })
+        }
+
+        /** El único botón: muestra el estado y acompaña al gesto. El toque lo recibe toda la tarjeta. */
+        @Composable
+        fun Hud(modifier: Modifier, scale: Float = 1f, reach: Float = 34f) =
+            Canvas(modifier.graphicsLayer {}) { musicHud(unitPx * scale, iconPaused.value, motion, reach) }
+
+        // Cada texto es una pieza aparte: al cambiar de tema se rehace solo ese renglón.
+        /** Siempre un renglón: si no entra, se corta y va corriendo hacia la izquierda. */
+        @Composable
+        fun SongTitle(weight: FontWeight) = key(songText.title) {
+            Label(
+                songText.title.uppercase(), 40f, Color.White,
+                Modifier.basicMarquee(MARQUEE_TIMES, repeatDelayMillis = MARQUEE_REST_MS), weight = weight
+            )
+        }
+
+        @Composable
+        fun SongArtist(size: Float, color: Color, modifier: Modifier = Modifier) =
+            Label(songText.artist.capitalizeWords(), size, color, modifier)
+
+        @Composable
+        fun SongAlbum() = Label(songText.album.capitalizeWords(), 24f, Dim, Modifier.songText())
+
+        /** Título, artista, me gusta, disco, avance y el botón. */
+        @Composable
+        fun SongDetails(modifier: Modifier) {
+            Column(modifier) {
+                Row(Modifier.height(u * 47f), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f).songText(fades = true)) { SongTitle(FontWeight.Bold) }
+                    if (canLike) {
+                        Box(Modifier.width(u * 24f))
+                        LikeButton()
+                    }
+                }
+                SongArtist(29f, Color(0xFF9FB1C3), Modifier.padding(top = u * 4f).songText())
                 Box(Modifier.weight(1f))
-                val album = listOf(song.album, song.year).filter(String::isNotEmpty).joinToString(" · ")
-                if (album.isNotEmpty()) Label(album.uppercase(), 24f, Dim)
-                Label(song.appName.uppercase(), 24f, Dim)
+                // Un renglón fijo: si el tema no trae disco, lo demás no se mueve.
+                SongAlbum()
                 Box(Modifier.weight(1f))
-                if (song.durationMs > 0) Progress(song, 24f)
-                Box(Modifier.weight(1f))
-                song.upNext?.takeIf { it.isNotBlank() }?.let { Label("SIGUIENTE: ${it.uppercase()}", 24f, Dim) }
+                Progress(24f)
+                Hud(Modifier.fillMaxWidth().height(u * 110f))
             }
         }
 
         @Composable
-        fun MusicLandscape(song: NowPlaying) {
-            Row(Modifier.fillMaxSize().background(Panel)) {
-                Cover(song, Modifier.padding(u * 29f).size(u * 365f))
+        fun MusicLandscape() {
+            Row(Modifier.fillMaxSize().cardGlass({ tint.value }, { tinted.value * (1f - 0.5f * dim.value) })) {
+                Cover(Modifier.padding(u * 29f).fillMaxHeight().aspectRatio(1f))
+                // Las letras empiezan a la altura de la tapa y el botón termina donde ella: se descuenta
+                // el aire propio del renglón y del lugar para las ondas.
                 SongDetails(
-                    song,
-                    Modifier.weight(1f).fillMaxHeight().background(Color(0x66060A10))
-                        .padding(start = u * 30f, end = u * 30f, top = u * 34f, bottom = u * 26f)
+                    Modifier.weight(1f).fillMaxHeight().padding(start = u * 4f, end = u * 29f, top = u * 20f, bottom = u * 3f)
                 )
             }
         }
 
         @Composable
-        fun MusicPortrait(song: NowPlaying) {
-            Column(Modifier.fillMaxSize().background(Panel).padding(u * 36f)) {
-                Cover(song, Modifier.size(u * 526f))
-                SongDetails(song, Modifier.fillMaxWidth().weight(1f).padding(top = u * 34f))
+        fun MusicPortrait() {
+            Column(
+                Modifier.fillMaxSize().cardGlass({ tint.value }, { tinted.value * (1f - 0.5f * dim.value) })
+                    .padding(start = u * 37f, end = u * 37f, top = u * 37f, bottom = u * 11f)
+            ) {
+                Cover(Modifier.fillMaxWidth().aspectRatio(1f))
+                SongDetails(Modifier.fillMaxWidth().weight(1f).padding(top = u * 28f))
             }
         }
 
-        /** Navegando en vertical: tema, artista y avance, debajo del mapa. */
+        /** Navegando en vertical: tema, artista, botón y avance, debajo del mapa. */
         @Composable
-        fun MusicStrip(song: NowPlaying) {
+        fun MusicStrip() {
             Column(
                 Modifier.fillMaxSize().background(Panel).padding(horizontal = u * 37f),
                 verticalArrangement = Arrangement.Center
             ) {
-                Label(song.title.uppercase(), 40f, Color.White, Modifier.basicMarquee(MARQUEE_TIMES, repeatDelayMillis = MARQUEE_REST_MS), weight = FontWeight.Medium)
-                Label(song.artist.uppercase(), 31f, Soft, Modifier.padding(bottom = u * 26f))
-                if (song.durationMs > 0) Progress(song, 23f)
+                Row(Modifier.padding(bottom = u * 22f), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).songText(fades = true)) {
+                        SongTitle(FontWeight.Medium)
+                        SongArtist(31f, Soft)
+                    }
+                    // Del ancho del ícono, al ras de la barra; las flechas se corren menos para no salirse.
+                    Box(Modifier.padding(start = u * 60f).size(u * 36f, u * 80f), contentAlignment = Alignment.Center) {
+                        Hud(Modifier.requiredSize(u * 400f, u * 84f), scale = 0.75f, reach = 8f)
+                    }
+                }
+                Progress(23f)
             }
         }
 
         /** Navegando en horizontal: un renglón arriba; si no entra, va corriendo. */
         @Composable
-        fun MusicTicker(song: NowPlaying, modifier: Modifier) {
+        fun MusicTicker(modifier: Modifier) {
+            val song = nowPlaying.value ?: return
             Row(modifier, verticalAlignment = Alignment.CenterVertically) {
                 Canvas(Modifier.padding(end = u * 13f).size(u * 26f, u * 28f)) { drawPath(note(size), Sky) }
                 val text = remember(song.title, song.artist, song.album) {
                     buildAnnotatedString {
                         withStyle(SpanStyle(color = Color(0xFFC3E3EE))) { append(song.title.uppercase()) }
-                        if (song.artist.isNotBlank()) append(" · ${song.artist.uppercase()}")
-                        if (song.album.isNotBlank()) append(" — ${song.album.uppercase()}")
+                        if (song.artist.isNotBlank()) append(" · ${song.artist.capitalizeWords()}")
+                        if (song.album.isNotBlank()) append(" — ${song.album.capitalizeWords()}")
                     }
                 }
                 val font = with(density) { (u * 26f).toSp() }
                 Text(
-                    text, color = Soft, fontSize = font, letterSpacing = font * 0f, maxLines = 1, softWrap = false,
+                    text, color = Soft, fontSize = font, lineHeight = font * 1.16f, letterSpacing = font * 0f, maxLines = 1, softWrap = false,
                     modifier = Modifier.widthIn(max = u * TICKER_WIDTH).basicMarquee(MARQUEE_TIMES, repeatDelayMillis = MARQUEE_REST_MS)
                 )
             }
@@ -419,7 +593,31 @@ fun MainScreen(
             }
         }
 
-        /** Marco de vidrio en la posición del diseño. */
+        /** Modelo del intercomunicador y si está conectado: se distingue por el color y por la forma. */
+        @Composable
+        fun Helmet(modifier: Modifier) {
+            Row(
+                modifier.semantics { contentDescription = "$helmetName ${if (helmetConnected) "conectado" else "desconectado"}" },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Label(helmetName, 27f, Dim, Modifier.widthIn(max = u * 270f))
+                Canvas(Modifier.padding(start = u * 12f).size(u * 16f)) {
+                    if (helmetConnected) drawCircle(Connected)
+                    else drawCircle(Disconnected, radius = size.minDimension / 2 - 1.5f * unitPx, style = Stroke(3f * unitPx))
+                }
+            }
+        }
+
+        @Composable
+        fun Battery(modifier: Modifier) {
+            val color = if (battery <= LOW_BATTERY) Amber else Dim
+            Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+                Label("$battery%", 27f, color)
+                Canvas(Modifier.padding(start = u * 12f).size(u * 42f, u * 21f)) { batteryIcon(unitPx, battery / 100f, color) }
+            }
+        }
+
+        /** Marco de vidrio en la posición del diseño, para lo que lleva mapa. */
         @Composable
         fun Card(x: Float, y: Float, right: Float, bottom: Float, content: @Composable () -> Unit) {
             Box(Modifier.offset(u * x, u * y).size(width - u * (x + right), height - u * (y + bottom))) {
@@ -441,44 +639,59 @@ fun MainScreen(
         // ---- Franja de arriba ----
         val side = if (landscape) 76f else 45f
         val top = if (landscape) 20f else 72f
-        Label(time, 27f, Dim, Modifier.offset(u * side, u * top))
-        if (battery >= 0) {
-            Label("$battery%", 27f, if (battery <= 15) Amber else Dim, Modifier.align(Alignment.TopEnd).padding(end = u * side, top = u * top))
-        }
         val routing = content == MainContent.Route || content == MainContent.RouteLost
         val center = Modifier.align(Alignment.TopCenter).padding(top = u * top)
-        when {
-            routing && landscape && track != null -> MusicTicker(track, center)
-            !(routing && landscape) && ride.fuel.low -> LowFuel(27f, center)
-            !helmetConnected -> Label("Sin casco", 27f, Dim, center)
+        // Navegando en horizontal, el tema va en el medio y el casco se corre al lado de la hora.
+        val ticker = routing && landscape && hasTrack && shownPlaying
+        Row(Modifier.offset(u * side, u * top)) {
+            Label(time, 27f, Dim)
+            if (ticker) Helmet(Modifier.padding(start = u * 32f))
         }
+        if (ticker) MusicTicker(center) else Helmet(center)
+        if (battery >= 0) Battery(Modifier.align(Alignment.TopEnd).padding(end = u * side, top = u * top))
+        // Navegando en horizontal ya está en el panel de la ruta.
+        if (!(routing && landscape)) LowFuel(26f, Modifier.align(Alignment.TopCenter).padding(top = u * (top + 31f)))
 
         // ---- Lo que ocupa la pantalla ----
         val guide = guidance.takeIf { content == MainContent.Route }
         when {
-            routing && landscape -> Card(76f, 80f, 76f, 40f) { RouteLandscape(guide) }
+            routing && landscape -> {
+                Card(76f, 80f, 76f, 40f) { RouteLandscape(guide) }
+                // Encima del mapa, para que no se quede con los toques. Acá no hay tarjeta de música:
+                // deslizar en cualquier lado cambia de tema.
+                Box(
+                    Modifier.fillMaxSize().musicGestures(
+                        motion, SWIPE_UNITS * 2 * unitPx, onTap = { talk() }, onLongPress = { openMenu() },
+                        onNext = { next() }, onPrevious = { previous() }
+                    )
+                )
+            }
             routing -> {
-                val music = track != null
-                Card(37f, 133f, 37f, if (music) 474f else 226f) { RoutePortrait(guide) }
-                if (track != null) Box(Modifier.align(Alignment.BottomStart).offset(y = -u * 226f)) {
+                Card(37f, 133f, 37f, if (hasTrack) 474f else 226f) { RoutePortrait(guide) }
+                // Encima del mapa, para que no se quede con los toques: así llegan a los gestos del fondo.
+                Box(Modifier.fillMaxSize().pointerInput(Unit) {})
+                if (hasTrack) Box(Modifier.align(Alignment.BottomStart).offset(y = -u * 226f)) {
                     Box(Modifier.offset(x = u * 37f).size(width - u * 74f, u * 218f)) {
                         val shape = RoundedCornerShape(u * 24f)
-                        Box(Modifier.fillMaxSize().clip(shape).border(u * 2f, GlassLine, shape)) { MusicStrip(track) }
+                        Box(Modifier.fillMaxSize().appear().clip(shape).border(u * 2f, GlassLine, shape).then(musicTouch)) { MusicStrip() }
                     }
                 }
             }
             choices.isNotEmpty() -> Unit
-            content == MainContent.Music && track != null ->
-                if (landscape) Card(185f, 123f, 185f, 124f) { MusicLandscape(track) }
-                else Card(37f, 133f, 37f, 300f) { MusicPortrait(track) }
-            content == MainContent.Speed -> Row(Modifier.align(Alignment.Center)) {
-                val speed = ride.speedKmh
-                if (speed == null) {
-                    Label("Sin GPS", 60f, Dim)
-                } else {
-                    Label("${speed.roundToInt()}", 200f, Color.White, Modifier.alignByBaseline(), weight = FontWeight.Medium)
-                    Label(" km/h", 48f, Soft, Modifier.alignByBaseline())
-                }
+            content == MainContent.Music -> {
+                // Centrada en el lugar libre: entre la franja de arriba y la luz de abajo.
+                val cardHeight = if (landscape) 425f else 954f
+                val barBottom = top + 26f
+                val room = height / u - barBottom - BEAM_REST_HEIGHT
+                val y = barBottom + (room - cardHeight) / 2f
+                val bottom = height / u - y - cardHeight
+                // En horizontal queda lugar a los costados para tocar y hablarle al copiloto.
+                val margin = if (landscape) ((width / u - 1000f) / 2f).coerceAtLeast(76f) else 37f
+                val shape = RoundedCornerShape(u * 24f)
+                Box(
+                    Modifier.offset(u * margin, u * y).size(width - u * (margin * 2), height - u * (y + bottom))
+                        .appear().clip(shape).border(u * 2f, GlassLine, shape).then(musicTouch)
+                ) { if (landscape) MusicLandscape() else MusicPortrait() }
             }
         }
         if (choices.isNotEmpty()) {
@@ -498,28 +711,61 @@ fun MainScreen(
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(u * BEAM_HEIGHT)
         )
 
-        // Encima de todo, para que el mapa no se quede con los toques.
-        Box(
-            Modifier.fillMaxSize()
-                .pointerInput(Unit) { detectTapGestures(onTap = { talk() }, onLongPress = { openMenu() }) }
-                .pointerInput(Unit) {
-                    var dragged = Offset.Zero
-                    detectDragGestures(
-                        onDragStart = { dragged = Offset.Zero },
-                        onDragEnd = {
-                            // Deslizamientos largos: un roce del guante no hace nada.
-                            if (abs(dragged.x) > abs(dragged.y) && abs(dragged.x) > size.width * 0.25f) {
-                                if (dragged.x < 0) next() else previous()
-                            }
-                        }
-                    ) { _, amount -> dragged += amount }
-                }
-        )
-
         AnimatedVisibility(menuOpen, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
             MenuPanel(menu, landscape, u, readBrightness, onStepBrightness, onCloseMenu)
         }
     }
+}
+
+/** Barra de avance con su resplandor; en pausa ([dim] en 1) queda gris y sin brillo. */
+private fun DrawScope.progressBar(bleed: Float, unit: Float, fraction: Float, dim: Float) {
+    val full = Size(size.width - bleed * 2, size.height - bleed * 2)
+    val round = CornerRadius(full.height / 2)
+    val at = Offset(bleed, bleed)
+    drawRoundRect(Track, at, full, round)
+    val done = Size((full.width * fraction).coerceAtLeast(full.height), full.height)
+    for (step in 1..4) {
+        val grow = step * 2.5f * unit
+        drawRoundRect(
+            Color(0xFF35C4FF).copy(alpha = 0.07f * (1f - dim)), at - Offset(grow, grow),
+            Size(done.width + grow * 2, done.height + grow * 2), CornerRadius(full.height / 2 + grow)
+        )
+    }
+    drawRoundRect(
+        Brush.horizontalGradient(listOf(Color(0xFF20A0F9), Color(0xFF57F6FC)), bleed, bleed + done.width), at, done, round, alpha = 1f - dim
+    )
+    drawRoundRect(
+        Brush.horizontalGradient(listOf(Color(0xFF46606F), Color(0xFF6B8796)), bleed, bleed + done.width), at, done, round, alpha = dim
+    )
+}
+
+/** La imagen llena el lienzo sin deformarse, corrida [shift] píxeles y agrandada lo justo para no dejar borde. */
+private fun DrawScope.cropped(image: androidx.compose.ui.graphics.ImageBitmap, shift: Float, alpha: Float) {
+    val side = minOf(image.width / size.width, image.height / size.height)
+    val part = IntSize((size.width * side).toInt(), (size.height * side).toInt())
+    val zoom = 1f + 2f * abs(shift) / size.width
+    withTransform({
+        translate(left = shift)
+        scale(zoom, zoom, center)
+    }) {
+        drawImage(
+            image, IntOffset((image.width - part.width) / 2, (image.height - part.height) / 2), part,
+            IntOffset.Zero, IntSize(size.width.roundToInt(), size.height.roundToInt()), alpha
+        )
+    }
+}
+
+private fun DrawScope.batteryIcon(unit: Float, level: Float, color: Color) {
+    val body = Size(size.width - 5f * unit, size.height)
+    val line = 2.5f * unit
+    drawRoundRect(
+        color, Offset(line / 2, line / 2), Size(body.width - line, body.height - line), CornerRadius(5f * unit), Stroke(line)
+    )
+    drawRoundRect(color, Offset(body.width + unit, size.height * 0.3f), Size(4f * unit, size.height * 0.4f), CornerRadius(1.5f * unit))
+    val gap = 5f * unit
+    drawRoundRect(
+        color, Offset(gap, gap), Size((body.width - gap * 2) * level.coerceIn(0.06f, 1f), body.height - gap * 2), CornerRadius(1.5f * unit)
+    )
 }
 
 private fun heart(size: Size) = Path().apply {
@@ -611,10 +857,18 @@ private fun fakeVoice(): Float {
 }
 
 private const val STALE_GUIDANCE_MS = 45_000L
-private const val PAUSED_CARD_MS = 10_000L
+/** Lo que se espera a que la música vuelva sola antes de mostrarla en pausa. */
+private const val PAUSE_SETTLE_MS = 1_500L
+private const val JUMP_SETTLE_MS = 250L
+private const val LIKE_SETTLE_MS = 900L
+private const val LOW_BATTERY = 20
+/** Recorrido para cambiar de tema, en unidades del diseño: más que un roce del guante. */
+private const val SWIPE_UNITS = 150f
 private const val CHOICES_LINGER_MS = 8_000L
 private const val DEMO_STEP_MS = 5_000L
 private const val TICKER_WIDTH = 368f
+/** Lo que se ve del haz en reposo. */
+private const val BEAM_REST_HEIGHT = 30f
 private const val MARQUEE_TIMES = Int.MAX_VALUE
 /** Descanso entre pasadas: que se pueda leer sin llamar la atención todo el tiempo. */
 private const val MARQUEE_REST_MS = 4_000

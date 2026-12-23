@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.update
 data class BluetoothAudioState(
     val isIntercomConnected: Boolean = false,
     val deviceName: String? = null,
+    /** El último que se conectó, para nombrarlo aunque esté apagado. */
+    val lastDeviceName: String? = null,
     val isScoConnecting: Boolean = false,
     val isScoActive: Boolean = false,
     val isPassiveStandbySco: Boolean = false
@@ -87,7 +89,8 @@ class BluetoothAudioHelper(context: Context) {
         }
     }
 
-    private val _state = MutableStateFlow(BluetoothAudioState())
+    private val prefs = appContext.getSharedPreferences("vectra_bluetooth", Context.MODE_PRIVATE)
+    private val _state = MutableStateFlow(BluetoothAudioState(lastDeviceName = prefs.getString("last_intercom", null)))
     val state: StateFlow<BluetoothAudioState> = _state.asStateFlow()
 
     private val audioDeviceCallback = object : AudioDeviceCallback() {
@@ -179,13 +182,17 @@ class BluetoothAudioHelper(context: Context) {
             if (isReleased) return@runOnMainThread
             ensureHeadsetProxy()
             val btDevice = findConnectedBluetoothHeadset()
-            val name = btDevice?.productName?.toString()?.trim()?.takeIf { it.isNotBlank() }
-                ?: if (btDevice != null) "Intercomunicador Bluetooth" else null
+            val ownName = btDevice?.productName?.toString()?.trim()?.takeIf { it.isNotBlank() }
+            val name = ownName ?: if (btDevice != null) "Intercomunicador Bluetooth" else null
+            if (ownName != null && ownName != _state.value.lastDeviceName) {
+                prefs.edit().putString("last_intercom", ownName).apply()
+            }
 
             _state.update { current ->
                 current.copy(
                     isIntercomConnected = btDevice != null,
                     deviceName = name,
+                    lastDeviceName = ownName ?: current.lastDeviceName,
                     isScoActive = if (btDevice == null) false else current.isScoActive,
                     isScoConnecting = if (btDevice == null) false else current.isScoConnecting,
                     isPassiveStandbySco = if (btDevice == null) false else current.isPassiveStandbySco

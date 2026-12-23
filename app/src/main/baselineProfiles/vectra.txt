@@ -1,0 +1,4 @@
+# Lo que Android deja compilado de antemano, para que las animaciones no arranquen a los tirones.
+HSPLcom/vectra/app/ui/**->**(**)**
+HSPLcom/vectra/app/media/**->**(**)**
+HSPLcom/vectra/app/MainActivity**->**(**)**

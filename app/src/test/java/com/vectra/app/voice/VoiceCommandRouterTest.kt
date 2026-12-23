@@ -178,6 +178,20 @@ class VoiceCommandRouterTest {
     }
 
     @Test
+    fun parsesCurrentTrackCommands() {
+        listOf("me gusta", "me gusta este tema", "poné me gusta", "me gusta la canción").forEach {
+            assertEquals(it, CopilotCommand.LikeTrack, VoiceCommandParser.parse(it))
+        }
+        listOf("qué está sonando", "qué suena", "qué tema es", "cómo se llama esta canción", "quién canta", "qué estoy escuchando").forEach {
+            assertEquals(it, CopilotCommand.WhatsPlaying, VoiceCommandParser.parse(it))
+        }
+        assertTrue(VoiceCommandParser.parse("no me gusta") is CopilotCommand.Unknown)
+        assertEquals(CopilotCommand.PlayMusic, VoiceCommandParser.parse("poné música que me gusta"))
+        assertEquals(CopilotCommand.NextTrack, VoiceCommandParser.parse("cambiá este tema"))
+        assertEquals(CopilotCommand.PlayMusic, VoiceCommandParser.parse("quiero escuchar música"))
+    }
+
+    @Test
     fun parsesYesAndNo() {
         assertEquals(0, VoiceCommandParser.parseYesNo("sí"))
         assertEquals(0, VoiceCommandParser.parseYesNo("dale leelo"))

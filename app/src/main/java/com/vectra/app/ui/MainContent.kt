@@ -4,9 +4,7 @@ package com.vectra.app.ui
 enum class MainContent {
     /** Nada en curso: solo la hora, la batería y el haz. */
     Idle,
-    /** Andando sin ruta ni música. */
-    Speed,
-    /** Música sin ruta: la tarjeta grande. */
+    /** Música sin ruta, sonando o en pausa: la tarjeta grande. */
     Music,
     /** Ruta en curso: ocupa toda la pantalla y la música pasa a segundo plano. */
     Route,
@@ -14,11 +12,10 @@ enum class MainContent {
     RouteLost;
 
     companion object {
-        fun of(navigating: Boolean, stale: Boolean, moving: Boolean, hasMusic: Boolean): MainContent = when {
+        fun of(navigating: Boolean, stale: Boolean, hasMusic: Boolean): MainContent = when {
             navigating && stale -> RouteLost
             navigating -> Route
             hasMusic -> Music
-            moving -> Speed
             else -> Idle
         }
     }

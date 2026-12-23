@@ -27,6 +27,13 @@ import kotlinx.coroutines.flow.asStateFlow
 /** Botón propio del reproductor (aleatorio, repetir, me gusta...), tal como lo publica la app. */
 data class PlayerExtra(val actionId: String, val label: String)
 
+/** El botón de "Me gusta" (o el de quitarlo) entre los de la app; nunca el de "No me gusta". */
+fun List<PlayerExtra>.likeAction(): PlayerExtra? = firstOrNull {
+    val label = it.label.trim().lowercase()
+    label == "like" || label == "unlike" ||
+        "me gusta" in label && !label.startsWith("no me gusta") && !label.startsWith("quitar no me gusta")
+}
+
 /** Lo que está sonando en la app de música, para dibujarlo con el diseño de Vectra. */
 data class NowPlaying(
     val packageName: String,
@@ -43,9 +50,10 @@ data class NowPlaying(
     val canSeek: Boolean,
     val liked: Boolean,
     val extras: List<PlayerExtra>,
-    val upNext: String?,
     val album: String = "",
-    val year: String = ""
+    val year: String = "",
+    /** La app deja marcar "Me gusta" desde afuera. */
+    val canLike: Boolean = false
 ) {
     fun positionNow(): Long {
         if (!isPlaying) return positionMs
@@ -98,6 +106,14 @@ class MusicControllerHelper(context: Context) {
     private val listenerComponent = ComponentName(appContext, WhatsAppListenerService::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    /**
+     * Leer el tema trae la tapa desde la otra app: 20 a 50 ms cada vez, y al cambiar
+     * de tema llegan varios avisos seguidos. En el hilo principal trababa las animaciones.
+     */
+    private val readerThread = android.os.HandlerThread("vectra-music").apply { start() }
+    private val reader = Handler(readerThread.looper)
+    private val readRunnable = Runnable { readPlayingState() }
+
     private var isSessionsListenerRegistered: Boolean = false
     private val observedControllers = mutableListOf<MediaController>()
     private var activeMediaBrowser: MediaBrowser? = null
@@ -116,11 +132,7 @@ class MusicControllerHelper(context: Context) {
 
     private val controllerCallback = object : MediaController.Callback() {
         override fun onMetadataChanged(metadata: MediaMetadata?) {
-            updateNowPlaying()
-        }
-
-        override fun onQueueChanged(queue: MutableList<android.media.session.MediaSession.QueueItem>?) {
-            updateNowPlaying()
+            updatePlayingState()
         }
 
         override fun onPlaybackStateChanged(state: PlaybackState?) {
@@ -260,6 +272,7 @@ class MusicControllerHelper(context: Context) {
                 isSessionsListenerRegistered = false
             }
             detachControllerCallbacks()
+            readerThread.quitSafely()
         }
     }
 
@@ -599,11 +612,22 @@ class MusicControllerHelper(context: Context) {
     }
 
     private fun updateNowPlaying() {
-        _nowPlaying.value = try {
+        val current = try {
             findPreferredController()?.let(::readNowPlaying)
         } catch (e: Exception) {
             Log.w(TAG, "No se pudo leer lo que está sonando.", e)
             null
+        }
+        // Cada lectura trae otra copia de la misma tapa: se conserva la anterior para que la pantalla
+        // no crea que cambió algo.
+        val shown = _nowPlaying.value?.art
+        if (current?.art != null && shown != null && current.art !== shown && current.art.sameAs(shown)) {
+            _nowPlaying.value = current.copy(art = shown)
+            return
+        }
+        // Si la app de música se cerró, queda el último tema en pausa: reproducir la despierta.
+        _nowPlaying.value = current ?: _nowPlaying.value?.let {
+            it.copy(isPlaying = false, positionMs = it.positionNow(), extras = emptyList(), canLike = false)
         }
     }
 
@@ -619,10 +643,8 @@ class MusicControllerHelper(context: Context) {
         val art = metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_ART)
             ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-        val queue = controller.queue.orEmpty()
-        val activeIndex = queue.indexOfFirst { it.queueId == state?.activeQueueItemId }
-        val next = queue.getOrNull(activeIndex + 1)?.takeIf { activeIndex >= 0 }?.description
         val stateCode = state?.state
+        val extras = state?.customActions.orEmpty().map { PlayerExtra(it.action, it.name?.toString().orEmpty()) }
         return NowPlaying(
             packageName = controller.packageName,
             appName = resolveAppDisplayName(controller.packageName) ?: controller.packageName,
@@ -638,11 +660,44 @@ class MusicControllerHelper(context: Context) {
             liked = metadata.getRating(MediaMetadata.METADATA_KEY_USER_RATING)?.let {
                 it.isRated && it.ratingStyle == android.media.Rating.RATING_THUMB_UP_DOWN && it.isThumbUp
             } == true,
-            extras = state?.customActions.orEmpty().map { PlayerExtra(it.action, it.name?.toString().orEmpty()) },
-            upNext = next?.let { listOfNotNull(it.title, it.subtitle).joinToString(" · ") }?.takeIf { it.isNotBlank() },
+            extras = extras,
             album = metadata.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty(),
-            year = metadata.getLong(MediaMetadata.METADATA_KEY_YEAR).takeIf { it > 0 }?.toString().orEmpty()
+            year = metadata.getLong(MediaMetadata.METADATA_KEY_YEAR).takeIf { it > 0 }?.toString().orEmpty(),
+            canLike = extras.likeAction() != null || controller.acceptsThumbs()
         )
+    }
+
+    private fun MediaController.acceptsThumbs(): Boolean =
+        ratingType == android.media.Rating.RATING_THUMB_UP_DOWN &&
+            ((playbackState?.actions ?: 0L) and PlaybackState.ACTION_SET_RATING) != 0L
+
+    /** Pone "Me gusta" si no lo tenía. Null si no se puede marcar; false si ya estaba. */
+    fun like(): Boolean? {
+        val song = findPreferredController()?.let(::readNowPlaying) ?: return null
+        return when {
+            song.liked -> false
+            !song.canLike -> null
+            else -> {
+                toggleLike()
+                true
+            }
+        }
+    }
+
+    /** Marca o quita el "Me gusta" del tema que suena. */
+    fun toggleLike() {
+        val controller = findPreferredController() ?: return
+        val song = readNowPlaying(controller) ?: return
+        val action = song.extras.likeAction()
+        if (action != null) {
+            runExtra(action)
+        } else if (controller.acceptsThumbs()) {
+            controller.transportControls.setRating(
+                if (song.liked) android.media.Rating.newUnratedRating(android.media.Rating.RATING_THUMB_UP_DOWN)
+                else android.media.Rating.newThumbRating(true)
+            )
+            schedulePlaybackRecheck()
+        }
     }
 
     /** Pausa o reanuda desde el reproductor propio; sin sesión, despierta la app de música. */
@@ -701,7 +756,13 @@ class MusicControllerHelper(context: Context) {
         return tryLaunchPackageMainActivity(target)
     }
 
+    /** Los avisos que llegan juntos se resuelven con una sola lectura. */
     private fun updatePlayingState() {
+        reader.removeCallbacks(readRunnable)
+        reader.postDelayed(readRunnable, READ_SETTLE_MS)
+    }
+
+    private fun readPlayingState() {
         updateNowPlaying()
         val playing = computeIsMusicPlaying()
         if (_isMusicPlaying.value != playing) {
@@ -857,6 +918,7 @@ class MusicControllerHelper(context: Context) {
     companion object {
         private const val YOUTUBE_MUSIC_PACKAGE = "com.google.android.apps.youtube.music"
         private const val TAG = "Vectra.MusicCtrl"
+        private const val READ_SETTLE_MS = 40L
         private const val PLAYBACK_RECHECK_DELAY_MS = 2_400L
         private const val LEVEL3_MEDIABROWSER_DELAY_MS = 900L
         private const val LEVEL4_FALLBACK_DELAY_MS = 2_100L

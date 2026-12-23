@@ -318,7 +318,8 @@ class MainActivity : ComponentActivity() {
                 ) { screen ->
                     when (screen) {
                         CopilotScreen.Home -> {
-                            val nowPlaying by engine.music.nowPlaying.collectAsState()
+                            // Se pasa sin leer: que cambie el tema no tiene que recomponer toda la pantalla.
+                            val nowPlaying = engine.music.nowPlaying.collectAsState()
                             val choices by engine.router.choices.collectAsState()
                             val interacting by engine.ducking.interacting.collectAsState()
                             val demo by engine.brainDemo.collectAsState()
@@ -367,6 +368,8 @@ class MainActivity : ComponentActivity() {
                                 nowPlaying = nowPlaying,
                                 choices = choices,
                                 helmetConnected = bluetoothState.isIntercomConnected,
+                                helmetName = bluetoothState.deviceName ?: bluetoothState.lastDeviceName ?: "EJEAS",
+                                inTurn = interacting || hearing || audioState.isSpeaking,
                                 demo = demo,
                                 menuOpen = menuOpen && !rideState.moving,
                                 menu = listOfNotNull(
@@ -390,6 +393,8 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onNext = { engine.music.nextTrack() },
                                 onPrevious = { engine.music.previousTrack() },
+                                onPlayPause = { engine.music.togglePlayPause() },
+                                onLike = { engine.music.toggleLike() },
                                 onOpenMenu = {
                                     engine.brainDemo.value = false
                                     if (rideState.moving) engine.say(STOPPED_ONLY_PHRASE) else menuOpen = true

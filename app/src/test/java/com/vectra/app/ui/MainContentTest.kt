@@ -7,24 +7,23 @@ import org.junit.Test
 
 class MainContentTest {
     private fun content(
-        navigating: Boolean = false, stale: Boolean = false, moving: Boolean = false, hasMusic: Boolean = false
-    ) = MainContent.of(navigating, stale, moving, hasMusic)
+        navigating: Boolean = false, stale: Boolean = false, hasMusic: Boolean = false
+    ) = MainContent.of(navigating, stale, hasMusic)
 
     @Test
     fun `la ruta ocupa la pantalla aunque haya musica`() {
-        assertEquals(MainContent.Route, content(navigating = true, moving = true, hasMusic = true))
+        assertEquals(MainContent.Route, content(navigating = true, hasMusic = true))
     }
 
     @Test
-    fun `sin ruta manda la musica y despues la velocidad`() {
-        assertEquals(MainContent.Music, content(moving = true, hasMusic = true))
-        assertEquals(MainContent.Speed, content(moving = true))
+    fun `sin ruta queda la musica`() {
+        assertEquals(MainContent.Music, content(hasMusic = true))
         assertEquals(MainContent.Idle, content())
     }
 
     @Test
     fun `un dato viejo no se muestra como maniobra`() {
-        assertEquals(MainContent.RouteLost, content(navigating = true, stale = true, moving = true))
+        assertEquals(MainContent.RouteLost, content(navigating = true, stale = true))
     }
 
     @Test

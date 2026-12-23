@@ -19,6 +19,9 @@ sealed interface CopilotCommand {
     data object PauseMusic : CopilotCommand
     data object NextTrack : CopilotCommand
     data object PreviousTrack : CopilotCommand
+    data object LikeTrack : CopilotCommand
+    /** "¿Qué está sonando?" */
+    data object WhatsPlaying : CopilotCommand
     data class Navigate(val label: String, val query: String) : CopilotCommand
     data class NavigateSaved(val place: SavedPlace) : CopilotCommand
     /** Buscar lugares cercanos, leer los primeros y dejar elegir uno por voz. */
@@ -144,6 +147,20 @@ object VoiceCommandParser {
         "volver canción",
         "atrás",
         "atras",
+        // Tema que suena
+        "me gusta",
+        "me gusta este tema",
+        "me gusta esta canción",
+        "qué está sonando",
+        "que esta sonando",
+        "qué suena",
+        "que suena",
+        "qué tema es",
+        "que tema es",
+        "qué canción es",
+        "cómo se llama este tema",
+        "quién canta",
+        "quien canta",
         // Navegación (Google Maps)
         "casa",
         "llevame a casa",
@@ -319,6 +336,9 @@ object VoiceCommandParser {
         // Ruta y mensajes van antes: "cuánta nafta me queda" no es un pedido de ir a cargar.
         matchesRide(tokens)?.let { return it }
 
+        // Antes que reproducir: "me gusta este tema" y "qué tema es" también nombran la música.
+        matchesCurrentTrack(tokens, hasAudioNoun)?.let { return it }
+
         // 0. Navegación (Google Maps): se evalúa primero; su vocabulario no colisiona con música.
         matchesNavigation(normalized, tokens)?.let { return it }
 
@@ -393,6 +413,18 @@ object VoiceCommandParser {
                 tokens.any { t -> listOf("termin", "cancel", "finaliz", "cort", "sali").any(t::startsWith) } ->
                 CopilotCommand.EndNavigation
             has("falta") && has("cuanto", "cuanta") -> CopilotCommand.NavigationStatus
+            else -> null
+        }
+    }
+
+    private fun matchesCurrentTrack(tokens: List<String>, hasAudioNoun: Boolean): CopilotCommand? {
+        fun has(vararg words: String) = tokens.any { it in words }
+        val asks = has("que", "cual", "como", "quien")
+        return when {
+            // "Poné música que me gusta" es un pedido de reproducir, y "no me gusta" es lo contrario.
+            has("gusta") && !has("no") && tokens.none { it.startsWith("music") } -> CopilotCommand.LikeTrack
+            has("suena", "sonando") -> CopilotCommand.WhatsPlaying
+            asks && (has("canta", "escuchando") || hasAudioNoun && has("es", "llama", "esta")) -> CopilotCommand.WhatsPlaying
             else -> null
         }
     }
@@ -753,6 +785,23 @@ class VoiceCommandRouter(
             CopilotCommand.PauseMusic -> executePauseMusic(inActiveScoSession, finishSession)
             CopilotCommand.NextTrack -> executeNextTrack(inActiveScoSession, finishSession)
             CopilotCommand.PreviousTrack -> executePreviousTrack(inActiveScoSession, finishSession)
+            CopilotCommand.LikeTrack -> {
+                val phrase = when (musicController.like()) {
+                    true -> "Listo, guardada."
+                    false -> "Ya la tenías guardada."
+                    null -> "No pude guardarla."
+                }
+                sayAndFinish("Me gusta", phrase, inActiveScoSession, finishSession)
+            }
+            CopilotCommand.WhatsPlaying -> {
+                val song = musicController.nowPlaying.value
+                val phrase = when {
+                    song == null -> "No hay música."
+                    song.artist.isBlank() -> "Es ${song.title}."
+                    else -> "Es ${song.title}, de ${song.artist}."
+                }
+                sayAndFinish("Qué está sonando", phrase, inActiveScoSession, finishSession)
+            }
             is CopilotCommand.Navigate -> executeNavigate(command, inActiveScoSession, finishSession)
             is CopilotCommand.NavigateSaved -> executeNavigateSaved(command, inActiveScoSession, finishSession)
             is CopilotCommand.Unknown -> {
