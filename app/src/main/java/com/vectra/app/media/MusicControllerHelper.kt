@@ -95,8 +95,9 @@ sealed interface MusicActionResult {
  *    Spotify (100% en segundo plano, retoma el último tema en bandeja).
  * 3. Nivel 3: Conexión en segundo plano vía [MediaBrowser] al `MediaBrowserService` de la app
  *    para ejecutar `transportControls.play()` sin abrir UI.
- * 4. Nivel 4 (último recurso): si a los 8 segundos no suena nada, abre la app, dispara `play()`
- *    apenas registra su MediaSession y trae Vectra de vuelta al frente.
+ * 4. Nivel 4 (último recurso): si a los 15 segundos la app no despertó, la abre, dispara `play()`
+ *    apenas registra su MediaSession y trae Vectra de vuelta al frente. Si ya despertó y solo
+ *    falta que suene, se la espera sin abrirla.
  *
  * Con la app cerrada (por ejemplo, recién encendido el teléfono), los niveles 2 y 3 alcanzan, pero
  * tarda varios segundos en despertar: abrirla antes solo tapa la pantalla y la demora más.
@@ -197,6 +198,14 @@ class MusicControllerHelper(context: Context) {
         if (hasPlayingExternalMediaSession()) {
             cancelPendingColdStart()
             updatePlayingState()
+            return@Runnable
+        }
+        val awake = findPreferredController()
+        if (awake != null) {
+            // Ya despertó: recién encendido el teléfono puede demorar en sonar, y abrirla solo taparía a Vectra.
+            Log.i(TAG, "${awake.packageName} ya está despierta; se la espera sin abrirla.")
+            awake.transportControls.play()
+            mainHandler.postDelayed(giveUpRunnable, GIVE_UP_AWAKE_DELAY_MS)
             return@Runnable
         }
         launchInstalledMusicAppAndReturnToFront()
@@ -933,10 +942,14 @@ class MusicControllerHelper(context: Context) {
         private const val READ_SETTLE_MS = 40L
         private const val PLAYBACK_RECHECK_DELAY_MS = 2_400L
         private const val LEVEL3_MEDIABROWSER_DELAY_MS = 900L
-        private val BACKGROUND_RETRY_DELAYS_MS = longArrayOf(3_000L, 5_500L)
-        /** Cerrada, YouTube Music tardó entre 2,5 y 5 segundos en sonar en el teléfono de prueba. */
-        private const val LEVEL4_FALLBACK_DELAY_MS = 8_000L
+        private val BACKGROUND_RETRY_DELAYS_MS = longArrayOf(3_000L, 5_500L, 8_000L, 11_000L)
+        /**
+         * Cerrada, YouTube Music tardó de 2,5 a 5 segundos en sonar en el teléfono de prueba, y casi 8
+         * recién encendido.
+         */
+        private const val LEVEL4_FALLBACK_DELAY_MS = 15_000L
         private const val GIVE_UP_DELAY_MS = 6_000L
+        private const val GIVE_UP_AWAKE_DELAY_MS = 15_000L
 
         private val COLD_START_PRIORITY_PACKAGES: List<String> = listOf(
             "com.google.android.apps.youtube.music",
