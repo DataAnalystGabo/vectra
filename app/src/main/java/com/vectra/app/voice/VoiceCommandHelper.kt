@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioFormat
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
@@ -67,7 +68,7 @@ class VoiceCommandHelper(
     private val onWakeWordDetected: (() -> Unit)? = null,
     private val onReadyForSpeech: (() -> Unit)? = null,
     private val onCommandCandidatesRecognized: ((List<String>) -> Unit)? = null,
-    private val onActiveSessionEndedWithoutResult: (() -> Unit)? = null,
+    private val onActiveSessionEndedWithoutResult: ((noSignal: Boolean) -> Unit)? = null,
     private val prewarmRecognizer: Boolean = true
 ) {
 
@@ -83,6 +84,8 @@ class VoiceCommandHelper(
     private val entryIdCounter = AtomicLong(0L)
 
     private var speechRecognizer: SpeechRecognizer? = null
+    private var micFeed: MicFeed? = null
+    private val segments = mutableListOf<List<String>>()
     private var sessionMode: SessionMode = SessionMode.NONE
     private var promotedFromWakeWord: Boolean = false
     private var wakeWordEnabled: Boolean = true
@@ -102,6 +105,24 @@ class VoiceCommandHelper(
                 ensureRecognizerOnMainThread()
             }
         }
+    }
+
+    /** Con señal que no pasa datos, el reconocedor se queda sin contestar: el turno no queda abierto. */
+    private val noAnswerRunnable = Runnable {
+        if (sessionMode != SessionMode.ACTIVE_COMMAND) return@Runnable
+        Log.w(TAG, "El reconocedor no contestó.")
+        speechRecognizer?.cancel()
+        recognitionListener.onError(SpeechRecognizer.ERROR_NETWORK_TIMEOUT)
+    }
+
+    /** Un solo tramo conserva sus alternativas; varios se unen en una sola frase. */
+    private fun joinSegments(): List<String> =
+        segments.singleOrNull() ?: listOf(segments.joinToString(" ") { it.first() }).filter { it.isNotBlank() }
+
+    private fun closeMic() {
+        mainHandler.removeCallbacks(noAnswerRunnable)
+        micFeed?.close()
+        micFeed = null
     }
 
     private val scheduledStandbyRunnable = Runnable {
@@ -144,6 +165,7 @@ class VoiceCommandHelper(
         override fun onBeginningOfSpeech() {
             if (sessionMode == SessionMode.ACTIVE_COMMAND) {
                 Log.d(TAG, "Inicio de voz detectado.")
+                micFeed?.onSpeech()
             }
         }
 
@@ -167,6 +189,8 @@ class VoiceCommandHelper(
         override fun onEndOfSpeech() {
             if (sessionMode == SessionMode.ACTIVE_COMMAND) {
                 Log.d(TAG, "Fin de voz detectado; procesando transcripción...")
+                // El audio lo entrega Vectra: el reconocedor contesta recién cuando se lo cierran.
+                micFeed?.finish()
                 _state.update { current ->
                     if (current.status is VoiceRecognitionStatus.Listening) {
                         current.copy(
@@ -182,6 +206,7 @@ class VoiceCommandHelper(
 
         override fun onError(error: Int) {
             if (isDestroyed || sessionMode == SessionMode.NONE) return
+            closeMic()
 
             val currentMode = sessionMode
             sessionMode = SessionMode.NONE
@@ -206,7 +231,7 @@ class VoiceCommandHelper(
             ) {
                 resetRecognizerOnMainThread()
             }
-            onActiveSessionEndedWithoutResult?.invoke()
+            onActiveSessionEndedWithoutResult?.invoke(error in NO_SIGNAL_ERRORS)
             if (wakeWordEnabled && !standbyPaused) {
                 scheduleStandbyRestart(STANDBY_DELAY_AFTER_ACTIVE_ERROR_MS)
             }
@@ -214,6 +239,7 @@ class VoiceCommandHelper(
 
         override fun onResults(results: Bundle?) {
             if (isDestroyed || sessionMode == SessionMode.NONE) return
+            closeMic()
 
             val currentMode = sessionMode
             val wasPromoted = promotedFromWakeWord
@@ -225,6 +251,8 @@ class VoiceCommandHelper(
                 ?.map { it.trim() }
                 ?.filter { it.isNotEmpty() }
                 .orEmpty()
+                .ifEmpty { joinSegments() }
+                .ifEmpty { listOfNotNull(_state.value.partialText.takeIf { it.isNotBlank() }) }
             val rawText = allMatches.firstOrNull().orEmpty()
 
             if (currentMode == SessionMode.PASSIVE_WAKE_WORD) {
@@ -273,7 +301,7 @@ class VoiceCommandHelper(
                         audioLevel = 0f
                     )
                 }
-                onActiveSessionEndedWithoutResult?.invoke()
+                onActiveSessionEndedWithoutResult?.invoke(false)
                 if (wakeWordEnabled && !standbyPaused) {
                     scheduleStandbyRestart(STANDBY_DELAY_AFTER_ACTIVE_ERROR_MS)
                 }
@@ -289,12 +317,13 @@ class VoiceCommandHelper(
         override fun onPartialResults(partialResults: Bundle?) {
             if (isDestroyed || sessionMode == SessionMode.NONE) return
 
-            val partial = partialResults
+            val texts = partialResults
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull()
-                ?.trim()
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
                 .orEmpty()
-            if (partial.isEmpty()) return
+            val partial = texts.firstOrNull() ?: return
+            if (partialResults?.getBoolean(FINAL_RESULT) == true) segments += texts
 
             if (sessionMode == SessionMode.PASSIVE_WAKE_WORD) {
                 val trailingCommand = WakeWordMatcher.extractAfterWakeWord(partial)
@@ -327,13 +356,24 @@ class VoiceCommandHelper(
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
     }
 
-    /**
-     * Inicia la escucha activa de un comando (por toque en las ondas o botón externo).
-     */
-    fun startListening() {
+    /** Inicia la escucha de un comando por el micrófono que entrega [feed]. */
+    fun startListening(feed: MicFeed) {
         runOnMainThread {
-            if (isDestroyed) return@runOnMainThread
+            closeMic()
+            if (isDestroyed) {
+                feed.close()
+                return@runOnMainThread
+            }
+            micFeed = feed
+            segments.clear()
             startActiveListeningOnMainThread()
+            if (sessionMode != SessionMode.ACTIVE_COMMAND) {
+                closeMic()
+                return@runOnMainThread
+            }
+            feed.start(onEnded = {
+                mainHandler.post { if (micFeed === feed) mainHandler.postDelayed(noAnswerRunnable, NO_ANSWER_MS) }
+            })
         }
     }
 
@@ -342,6 +382,7 @@ class VoiceCommandHelper(
             if (isDestroyed) return@runOnMainThread
             if (sessionMode != SessionMode.ACTIVE_COMMAND) return@runOnMainThread
 
+            micFeed?.finish()
             speechRecognizer?.stopListening()
             _state.update { current ->
                 if (current.status is VoiceRecognitionStatus.Listening) {
@@ -361,6 +402,7 @@ class VoiceCommandHelper(
             if (isDestroyed) return@runOnMainThread
             cancelScheduledStandby()
             val wasActive = sessionMode == SessionMode.ACTIVE_COMMAND
+            closeMic()
             sessionMode = SessionMode.NONE
             promotedFromWakeWord = false
             speechRecognizer?.cancel()
@@ -372,7 +414,7 @@ class VoiceCommandHelper(
                 )
             }
             if (wasActive) {
-                onActiveSessionEndedWithoutResult?.invoke()
+                onActiveSessionEndedWithoutResult?.invoke(false)
             }
             if (wakeWordEnabled && !standbyPaused) {
                 scheduleStandbyRestart(STANDBY_RESTART_NORMAL_MS)
@@ -455,6 +497,7 @@ class VoiceCommandHelper(
     fun destroy() {
         runOnMainThread {
             isDestroyed = true
+            closeMic()
             cancelScheduledStandby()
             sessionMode = SessionMode.NONE
             promotedFromWakeWord = false
@@ -640,6 +683,14 @@ class VoiceCommandHelper(
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, MAX_NBEST_RESULTS)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
+            // Ante la duda, que prefiera nuestros comandos.
+            putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, BIASING_PHRASES)
+            micFeed?.let {
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, it.source)
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, MicFeed.SAMPLE_RATE_HZ)
+            }
             if (isPassiveStandby) {
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
@@ -703,6 +754,21 @@ class VoiceCommandHelper(
     companion object {
         private const val TAG = "Vectra.VoiceHelper"
         private const val DEFAULT_LANGUAGE_TAG = "es-AR"
+        /** Desde que se terminó de hablar. Con señal, Google contesta en menos de 1 s. */
+        private const val NO_ANSWER_MS = 4_000L
+        /** Sin internet, Google prueba sin conexión y contesta que no tiene el idioma. */
+        private val NO_SIGNAL_ERRORS = setOf(
+            SpeechRecognizer.ERROR_NETWORK,
+            SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+            SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
+        )
+        /**
+         * Con el audio entregado por Vectra, Google manda la frase terminada, con sus alternativas,
+         * en un parcial con esta marca, y deja vacío el resultado final.
+         */
+        private const val FINAL_RESULT = "final_result"
+        private val BIASING_PHRASES = ArrayList(VoiceCommandParser.VOSK_COMMAND_GRAMMAR_CANDIDATES.distinct())
         private const val MAX_HISTORY_SIZE = 20
         private const val MAX_NBEST_RESULTS = 5
 

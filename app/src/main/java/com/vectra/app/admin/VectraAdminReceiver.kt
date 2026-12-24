@@ -61,6 +61,11 @@ class MaintenanceReceiver : BroadcastReceiver() {
             else engine.navigator.stop()
         }
         intent.getStringExtra("say")?.let { engine.simulateTranscript(it) }
+        // Grabaciones WAV (16 kHz, mono) de la carpeta externa de la app, separadas por comas.
+        intent.getStringExtra("hear")?.let { names ->
+            val recordings = names.split(',').map { java.io.File(context.getExternalFilesDir(null), it) }
+            engine.simulateHearing(recordings, intent.getBooleanExtra("doubletap", false))
+        }
         val text = intent.getStringExtra("text") ?: return
         engine.allowPromptsWithoutIntercom = true
         val now = System.currentTimeMillis()

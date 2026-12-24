@@ -25,6 +25,7 @@ import com.vectra.app.service.WhatsAppListenerService
 import com.vectra.app.service.WhatsAppMessage
 import com.vectra.app.voice.InboxMessage
 import com.vectra.app.voice.RideActions
+import com.vectra.app.voice.MicFeed
 import com.vectra.app.voice.VoiceCommandHelper
 import com.vectra.app.voice.VoiceCommandRouter
 import com.vectra.app.voice.VoskAudioInputMode
@@ -157,14 +158,16 @@ class CopilotEngine private constructor(private val app: Context) {
             }
         },
         onCommandCandidatesRecognized = { candidates ->
+            val again: () -> Unit = { listenAgain(bluetooth.state.value.isScoActive) }
             router.handleTranscriptCandidates(
                 candidates = candidates,
                 inActiveScoSession = bluetooth.state.value.isScoActive,
+                onImmediateRetry = if (mayAskToRepeat) again else null,
                 onCloseScoSession = ::finishScoTurn,
-                onListenAgain = { listenWithSystemRecognizer() }
+                onListenAgain = again
             )
         },
-        onActiveSessionEndedWithoutResult = { endTurnWithoutCommand() }
+        onActiveSessionEndedWithoutResult = { noSignal -> if (noSignal) endTurnWithoutSignal() else endTurnWithoutCommand() }
     )
 
     val vosk: VoskWakeWordEngine = VoskWakeWordEngine(
@@ -190,8 +193,6 @@ class CopilotEngine private constructor(private val app: Context) {
         }
     )
 
-    private fun listenWithSystemRecognizer() = voice.startListening()
-
     init {
         // Sin palabra de activación: el reconocedor del sistema nunca queda escuchando en espera.
         voice.setStandbyPaused(true)
@@ -201,9 +202,6 @@ class CopilotEngine private constructor(private val app: Context) {
         scope.launch {
             // El mapa vive en Vectra: al arrancar la ruta tiene que estar a la vista.
             navigator.active.collect { if (it) showScreen(CopilotScreen.Home) }
-        }
-        scope.launch {
-            voskModel.state.collect { if (it is VoskModelState.Ready) vosk.preloadModel(it.modelPath) }
         }
         scope.launch {
             MapsGuidance.guidance.map { it != null }.distinctUntilChanged().collectLatest { navigating ->
@@ -327,29 +325,27 @@ class CopilotEngine private constructor(private val app: Context) {
 
     // ---- Turno de voz ----
 
-    private fun readyModelPath(): String? = (voskModel.state.value as? VoskModelState.Ready)?.modelPath
-
-    private fun startSingleScoCaptureSession(
-        modelPath: String,
-        greeted: Boolean,
-        allowRetry: Boolean,
-        audioGate: (() -> Boolean)? = null,
-        onRealAudioStarted: (() -> Unit)? = null
+    /** Una escucha por el micrófono del casco, si su canal está abierto, o por el del teléfono. */
+    private fun listen(
+        inSco: Boolean,
+        cueAsked: Boolean,
+        gate: (() -> Boolean)? = null,
+        onRealAudio: (() -> Unit)? = null
     ) {
-        vosk.captureSingleCommandOnSco(
-            modelPath = modelPath,
-            audioGate = audioGate,
-            onRealAudioStarted = onRealAudioStarted,
-            onMicReady = { if (!greeted) bluetooth.playReadyBeep() },
-            onCommandResult = { commandText ->
-                if (!commandText.isNullOrBlank()) {
-                    routeCapturedVoskCommand(commandText, bluetooth.state.value.isScoActive, allowRetry)
-                } else {
-                    endTurnWithoutCommand()
-                }
-            },
-            onUnavailable = { voice.startListening() }
+        val recording = benchRecordings.removeFirstOrNull()
+        voice.startListening(
+            MicFeed(app, inSco, { audio.state.value.isSpeaking }, cueAsked, gate, onRealAudio, recording)
         )
+    }
+
+    private val benchRecordings = ArrayDeque<java.io.File>()
+
+    /** Solo para probar en el banco (ver MaintenanceReceiver): cada escucha del turno oye una grabación, no el micrófono. */
+    fun simulateHearing(recordings: List<java.io.File>, doubleTap: Boolean) {
+        voice.cancel()
+        benchRecordings.clear()
+        benchRecordings.addAll(recordings)
+        startActiveVoiceCapture(fromHeadsetVoiceCommand = doubleTap)
     }
 
     private fun routeCapturedVoskCommand(commandText: String, inSco: Boolean, allowRetry: Boolean) {
@@ -364,19 +360,13 @@ class CopilotEngine private constructor(private val app: Context) {
         )
     }
 
+    /** En cada turno se pide repetir una sola vez. */
+    private var mayAskToRepeat = false
+
     /** Otra escucha dentro del mismo turno: para repetir o para contestar una pregunta. */
     private fun listenAgain(inSco: Boolean) {
-        if (vosk.isContinuousLoopRunning()) {
-            continuousLoopIsRetryTurn.set(true)
-            vosk.triggerCommandCapture()
-            return
-        }
-        val model = readyModelPath()
-        if (inSco && useFastVoskOnIntercom && model != null) {
-            startSingleScoCaptureSession(model, greeted = true, allowRetry = false)
-        } else {
-            voice.startListening()
-        }
+        mayAskToRepeat = false
+        listen(inSco, cueAsked = false)
     }
 
     /**
@@ -386,37 +376,32 @@ class CopilotEngine private constructor(private val app: Context) {
      */
     fun startActiveVoiceCapture(fromHeadsetVoiceCommand: Boolean = false) {
         continuousLoopIsRetryTurn.set(false)
+        mayAskToRepeat = true
         audio.stop()
 
         if (!bluetooth.state.value.isIntercomConnected) {
             ducking.beginInteraction()
             vosk.stopForImmediateMicHandoff()
-            audio.speak("Te escucho.", useCommunicationChannel = false)
-            voice.startListening()
+            listen(inSco = false, cueAsked = audio.speak("Te escucho.", useCommunicationChannel = false))
             return
         }
 
         // Pausamos la música en el acto mientras se abre el canal del casco en paralelo.
         ducking.beginInteraction()
         vosk.stopForImmediateMicHandoff()
-        val model = readyModelPath()
 
-        if (fromHeadsetVoiceCommand && useFastVoskOnIntercom && model != null) {
+        if (fromHeadsetVoiceCommand) {
             // Doble toque: el usuario empieza a hablar apenas suena el bip del intercomunicador.
             // La captura se abre ya y empieza a usar audio en cuanto el casco lo entrega.
-            startSingleScoCaptureSession(
-                modelPath = model,
-                greeted = true,
-                allowRetry = true,
-                audioGate = { bluetooth.isHelmetAudioUp() },
+            listen(
+                inSco = true,
+                cueAsked = false,
+                gate = { bluetooth.isHelmetAudioUp() },
                 // Señal "te escucho" en el instante en que el casco entrega audio real.
-                onRealAudioStarted = { audio.speak("Te escucho.", useCommunicationChannel = true) }
+                onRealAudio = { audio.speak("Te escucho.", useCommunicationChannel = true) }
             )
             bluetooth.openIntercomMic(isPassiveStandby = false, fromHeadsetVoiceCommand = true) { usingBtSco ->
-                if (!usingBtSco) {
-                    vosk.stopForImmediateMicHandoff()
-                    voice.startListening()
-                }
+                if (!usingBtSco) listen(inSco = false, cueAsked = false)
             }
             return
         }
@@ -425,14 +410,7 @@ class CopilotEngine private constructor(private val app: Context) {
             isPassiveStandby = false,
             fromHeadsetVoiceCommand = fromHeadsetVoiceCommand
         ) { usingBtSco ->
-            // Con el doble toque el intercomunicador ya hace su propio bip: no lo duplicamos.
-            val signaled = fromHeadsetVoiceCommand ||
-                audio.speak("Te escucho.", useCommunicationChannel = usingBtSco)
-            if (usingBtSco && useFastVoskOnIntercom && model != null) {
-                startSingleScoCaptureSession(model, greeted = signaled, allowRetry = true)
-            } else {
-                voice.startListening()
-            }
+            listen(usingBtSco, cueAsked = audio.speak("Te escucho.", useCommunicationChannel = usingBtSco))
         }
     }
 
@@ -467,6 +445,14 @@ class CopilotEngine private constructor(private val app: Context) {
     private fun closeTurn() {
         bluetooth.closeIntercomMic()
         ducking.endInteraction()
+    }
+
+    /**
+     * Google no pudo contestar por falta de internet. Corta tan rápido que el canal del casco puede
+     * estar abriéndose todavía: se cierra primero y se avisa por el de la música.
+     */
+    private fun endTurnWithoutSignal() = finishScoTurn {
+        if (!audio.speak(AudioHelper.NO_SIGNAL_PHRASE) { ducking.endInteraction() }) ducking.endInteraction()
     }
 
     /** Terminó la escucha sin comando: sonido de cierre y vuelta a la música. */

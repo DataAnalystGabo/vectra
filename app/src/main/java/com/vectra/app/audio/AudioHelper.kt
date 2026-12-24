@@ -1761,10 +1761,12 @@ class AudioHelper(
 
         const val WAKE_GREETING_PHRASE = "¡Ey!"
         const val RETRY_PROMPT_PHRASE = "¿Me repetís?"
+        const val NO_SIGNAL_PHRASE = "No tengo señal."
 
         private val FREQUENT_COPILOT_PHRASES = listOf(
             WAKE_GREETING_PHRASE,
             RETRY_PROMPT_PHRASE,
+            NO_SIGNAL_PHRASE,
             "Activando música.",
             "Reproduciendo música.",
             "Reproduciendo en YouTube Music.",
