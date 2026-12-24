@@ -25,7 +25,6 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.vectra.app.admin.MountLockController
 import com.vectra.app.admin.RideLauncherController
 import com.vectra.app.engine.CopilotEngine
 import com.vectra.app.engine.CopilotScreen
@@ -141,7 +140,6 @@ class MainActivity : ComponentActivity() {
         // Equipo dedicado: Vectra es la pantalla de inicio, se ocultan las apps que sobran
         // y el servicio arranca solo.
         if (rideLauncher.isDeviceOwner()) {
-            MountLockController(applicationContext).ensureFreeWhenDisabled()
             // Fuera del hilo principal: son decenas de llamadas al sistema y frenaban el arranque.
             Thread {
                 rideLauncher.setAsHome()
@@ -196,9 +194,6 @@ class MainActivity : ComponentActivity() {
                 var pendingStartVoiceAfterMic by remember { mutableStateOf(false) }
                 var homeAddress by remember { mutableStateOf(engine.maps.homeAddress().orEmpty()) }
                 var workAddress by remember { mutableStateOf(engine.maps.workAddress().orEmpty()) }
-                val mountLock = remember { MountLockController(applicationContext) }
-                var mountLockPin by remember { mutableStateOf(mountLock.pin()) }
-                var mountLockStatus by remember { mutableStateOf(mountLock.status()) }
                 var kioskEnabled by remember { mutableStateOf(rideLauncher.isDeviceOwner() && rideLauncher.isKioskEnabled()) }
 
                 // En modo tablero, "atrás" en la pantalla principal no cierra Vectra.
@@ -514,16 +509,6 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onRestoreApps = { rideLauncher.restoreHiddenApps() },
                                 onOpenSystemSettings = { rideLauncher.openSystemSettings() },
-                                mountLockStatus = mountLockStatus,
-                                mountLockPin = mountLockPin,
-                                onSaveMountLockPin = {
-                                    if (mountLock.savePin(it)) {
-                                        mountLockPin = it.trim()
-                                        // El servicio pudo arrancar antes de que hubiera PIN: se le pide reintentar.
-                                        if (CopilotService.isRunning.value) CopilotService.start(applicationContext)
-                                    }
-                                    mountLockStatus = mountLock.status()
-                                },
                                 ridePrefs = engine.prefs,
                                 onShowMoods = { engine.showBrain(demo = true) },
                                 fuel = rideState.fuel,

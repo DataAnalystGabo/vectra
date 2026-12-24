@@ -7,34 +7,11 @@ import android.content.Intent
 import android.util.Log
 import com.vectra.app.engine.CopilotEngine
 import com.vectra.app.ride.MapsGuidance
-import com.vectra.app.service.CopilotService
 import com.vectra.app.service.WhatsAppListenerService
 import com.vectra.app.service.WhatsAppMessage
 
 /** Receptor de administrador: Vectra debe ser dueño del dispositivo (device owner). */
 class VectraAdminReceiver : DeviceAdminReceiver()
-
-/**
- * Al arrancar el teléfono nadie verificó todavía que esté en la moto: se cierra por defecto
- * y se enciende la vigilancia, que lo libera sola si está montado.
- * Corre antes del primer desbloqueo (arranque directo), porque con PIN puesto no hay otro momento.
- */
-class MountLockBootReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_LOCKED_BOOT_COMPLETED) return
-        Log.i("Vectra.MountLock", "Arranque del equipo: se aplica el bloqueo por defecto.")
-        val controller = MountLockController(context)
-        if (!controller.isEnabled()) return
-        controller.lockDown("arranque del equipo")
-        if (controller.isReady()) {
-            try {
-                CopilotService.start(context)
-            } catch (e: Exception) {
-                Log.e("Vectra.MountLock", "No se pudo encender la vigilancia al arrancar.", e)
-            }
-        }
-    }
-}
 
 /**
  * Mantenimiento por adb (solo lo puede enviar el shell, por el permiso DUMP):

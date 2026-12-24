@@ -6,22 +6,18 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import android.os.UserManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.vectra.app.MainActivity
 import com.vectra.app.R
-import com.vectra.app.admin.MountLockController
 import com.vectra.app.engine.CopilotEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,38 +29,13 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 class CopilotService : Service() {
 
-    private var mountLock: MountLockController? = null
-    private var waitingUnlock = false
-
-    private val unlockReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = startEngine()
-    }
-
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        mountLock = MountLockController(this)
-        startEngine()
-    }
-
-    /** El copiloto vive en este servicio: sigue atendiendo aunque Android cierre la pantalla. */
-    private fun startEngine() {
-        if (getSystemService(UserManager::class.java)?.isUserUnlocked == true) {
-            stopWaitingUnlock()
-            CopilotEngine.get(this)
-        } else if (!waitingUnlock) {
-            // Arranque con PIN: sus datos están cifrados hasta el primer desbloqueo.
-            waitingUnlock = true
-            registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_UNLOCKED))
-        }
-    }
-
-    private fun stopWaitingUnlock() {
-        if (!waitingUnlock) return
-        waitingUnlock = false
-        unregisterReceiver(unlockReceiver)
+        // El copiloto vive en este servicio: sigue atendiendo aunque Android cierre la pantalla.
+        CopilotEngine.get(this)
     }
 
     private fun startForegroundWithTypes(notification: Notification) {
@@ -108,7 +79,6 @@ class CopilotService : Service() {
             _isRunning.value = true
             _lastError.value = null
             Log.i(TAG, "CopilotService iniciado en primer plano.")
-            mountLock?.start()
             START_STICKY
         } catch (e: SecurityException) {
             Log.e(TAG, "No se pudo iniciar CopilotService: falta permiso RECORD_AUDIO.", e)
@@ -132,8 +102,6 @@ class CopilotService : Service() {
     }
 
     override fun onDestroy() {
-        stopWaitingUnlock()
-        mountLock?.stop()
         _isRunning.value = false
         Log.i(TAG, "CopilotService destruido.")
         super.onDestroy()

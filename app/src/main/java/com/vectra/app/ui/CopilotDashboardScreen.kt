@@ -103,9 +103,6 @@ fun CopilotDashboardScreen(
     workAddress: String = "",
     onSaveHome: (String) -> Unit = {},
     onSaveWork: (String) -> Unit = {},
-    mountLockStatus: String = "",
-    mountLockPin: String = "",
-    onSaveMountLockPin: (String) -> Unit = {},
     isKioskEnabled: Boolean = false,
     onToggleKiosk: (Boolean) -> Unit = {},
     onRestoreApps: () -> Unit = {},
@@ -241,22 +238,6 @@ fun CopilotDashboardScreen(
                     }
                     TextButton(onClick = onOpenSystemSettings) { Text("Abrir Ajustes de Android") }
                     TextButton(onClick = onRestoreApps) { Text("Volver a mostrar las apps ocultas") }
-                }
-            }
-
-            item(key = "mount_lock") {
-                SectionCard(
-                    title = "Anclaje a la moto (prototipo)",
-                    badgeText = mountLockStatus,
-                    badgePositive = mountLockStatus.startsWith("Montado") || mountLockStatus.startsWith("Listo")
-                ) {
-                    Text(
-                        text = "Con alimentación de la moto e intercom conectado se quita el PIN. " +
-                            "Al faltar cualquiera de los dos, se pone este PIN y se bloquea.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    AddressField(label = "PIN (4 a 16 dígitos)", initial = mountLockPin, onSave = onSaveMountLockPin)
                 }
             }
 
