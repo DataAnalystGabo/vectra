@@ -37,6 +37,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -65,6 +66,9 @@ class CopilotEngine private constructor(private val app: Context) {
 
     /** Pantalla de Vectra a mostrar. Está acá para que la voz y la ruta puedan cambiarla. */
     val screen = MutableStateFlow(CopilotScreen.Home)
+
+    /** Tarjetas a la vista y guardadas en el haz. */
+    val cards = MutableStateFlow(CardShelf())
 
     /** Muestra de los estados del cerebro, sin voz. */
     val brainDemo = MutableStateFlow(false)
@@ -98,6 +102,10 @@ class CopilotEngine private constructor(private val app: Context) {
 
     private val rideActions = object : RideActions {
         override fun showDashboard() = showScreen(CopilotScreen.Home)
+
+        override fun showMusic() {
+            cards.update { it.show(RideCard.Music) }
+        }
 
         override fun endNavigation(): Boolean =
             MapsGuidance.guidance.value != null && MapsGuidance.exit()

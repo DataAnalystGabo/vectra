@@ -25,9 +25,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import com.vectra.app.media.NowPlaying
+import kotlin.math.ceil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -63,14 +66,6 @@ fun rememberSmoothColor(spec: AnimationSpec<Color>, target: () -> Color): State<
     return value.asState()
 }
 
-/** Entra de a poco la primera vez que se muestra. */
-@Composable
-fun Modifier.appear(): Modifier {
-    val shown = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { withContext(FullMotion) { shown.animateTo(1f, tween(500, easing = LinearOutSlowInEasing)) } }
-    return graphicsLayer { alpha = shown.value }
-}
-
 /** Dibuja en una capa propia y [by] más grande que su lugar, para que entre el resplandor. */
 fun Modifier.ownLayer(by: Dp): Modifier = layout { measurable, constraints ->
     val extra = by.roundToPx()
@@ -82,6 +77,13 @@ fun Modifier.ownLayer(by: Dp): Modifier = layout { measurable, constraints ->
     )
     layout(placeable.width - extra * 2, placeable.height - extra * 2) { placeable.place(-extra, -extra) }
 }.graphicsLayer {}
+
+/** Ocupa solo lo que miden sus mayúsculas: la línea de arriba del lugar es la de las letras. */
+fun Modifier.capsAtTop(capHeight: Dp): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+    val caps = ceil(capHeight.toPx()).toInt()
+    layout(placeable.width, caps) { placeable.place(0, caps - placeable[FirstBaseline]) }
+}
 
 /** Los textos del tema: salen, cambian mientras no se ven, y entran. */
 @Stable

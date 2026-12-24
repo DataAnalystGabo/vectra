@@ -629,6 +629,8 @@ data class InboxMessage(
 /** Lo que el router necesita del resto del copiloto para ruta y mensajes. */
 interface RideActions {
     fun showDashboard()
+    /** Una orden de música: se muestra el reproductor. */
+    fun showMusic()
     fun endNavigation(): Boolean
     fun navigationStatus(): String
     fun fuelStatus(): String
@@ -795,6 +797,7 @@ class VoiceCommandRouter(
             }
             CopilotCommand.WhatsPlaying -> {
                 val song = musicController.nowPlaying.value
+                if (song != null) rideActions?.showMusic()
                 val phrase = when {
                     song == null -> "No hay música."
                     song.artist.isBlank() -> "Es ${song.title}."
@@ -884,6 +887,7 @@ class VoiceCommandRouter(
         finishSession: (MusicReturn, () -> Unit) -> Unit
     ) {
         if (musicController.isMusicCurrentlyPlaying()) {
+            rideActions?.showMusic()
             _lastExecution.value = CommandExecutionFeedback(
                 commandLabel = "Activar música",
                 detail = "La música ya está reproduciéndose."
@@ -901,6 +905,7 @@ class VoiceCommandRouter(
         playFeedback("Reproduciendo.", inActiveScoSession) {
             finishSession(MusicReturn.RESUME) {
                 val result = musicController.playOrResume()
+                rideActions?.showMusic()
                 _lastExecution.value = CommandExecutionFeedback(
                     commandLabel = "Activar música",
                     detail = result.spokenFeedback
@@ -932,6 +937,7 @@ class VoiceCommandRouter(
         playFeedback("Siguiente.", inActiveScoSession) {
             finishSession(MusicReturn.RESUME_FADE_IN) {
                 val result = musicController.nextTrack()
+                rideActions?.showMusic()
                 _lastExecution.value = CommandExecutionFeedback(
                     commandLabel = "Siguiente tema",
                     detail = result.spokenFeedback
@@ -948,6 +954,7 @@ class VoiceCommandRouter(
         playFeedback("Anterior.", inActiveScoSession) {
             finishSession(MusicReturn.RESUME_FADE_IN) {
                 val result = musicController.previousTrack()
+                rideActions?.showMusic()
                 _lastExecution.value = CommandExecutionFeedback(
                     commandLabel = "Tema anterior",
                     detail = result.spokenFeedback

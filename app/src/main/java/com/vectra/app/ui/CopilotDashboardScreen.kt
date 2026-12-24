@@ -208,7 +208,7 @@ fun CopilotDashboardScreen(
             item(key = "brain") {
                 SectionCard(title = "Pantalla principal", badgeText = "Sin botones", badgePositive = true) {
                     Text(
-                        text = "Tocar: hablar o cortar. Deslizar a los costados: cambiar de tema. Mantener apretado: menú, con la moto detenida.",
+                        text = "Tocar: hablar o cortar. Deslizar a la izquierda: tema siguiente; a la derecha: anterior. Deslizar el reproductor hacia abajo: guardarlo en el haz, sin cortar la música. Deslizar hacia arriba: traerlo de vuelta. Mantener apretado: menú, con la moto detenida.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     TextButton(onClick = onShowMoods) { Text("Ver los estados del copiloto") }

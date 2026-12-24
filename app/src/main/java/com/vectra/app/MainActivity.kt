@@ -41,6 +41,7 @@ import com.vectra.app.ui.theme.VectraTheme
 import com.vectra.app.util.PermissionUtils
 import com.vectra.app.voice.VoiceRecognitionStatus
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 
 /** Pantalla de Vectra. Solo muestra: el copiloto vive en [CopilotEngine]. */
 class MainActivity : ComponentActivity() {
@@ -320,6 +321,7 @@ class MainActivity : ComponentActivity() {
                         CopilotScreen.Home -> {
                             // Se pasa sin leer: que cambie el tema no tiene que recomponer toda la pantalla.
                             val nowPlaying = engine.music.nowPlaying.collectAsState()
+                            val cards by engine.cards.collectAsState()
                             val choices by engine.router.choices.collectAsState()
                             val interacting by engine.ducking.interacting.collectAsState()
                             val demo by engine.brainDemo.collectAsState()
@@ -366,6 +368,7 @@ class MainActivity : ComponentActivity() {
                                 guidance = guidance,
                                 hasMap = hasMap,
                                 nowPlaying = nowPlaying,
+                                cards = cards,
                                 choices = choices,
                                 helmetConnected = bluetoothState.isIntercomConnected,
                                 helmetName = bluetoothState.deviceName ?: bluetoothState.lastDeviceName ?: "EJEAS",
@@ -395,6 +398,8 @@ class MainActivity : ComponentActivity() {
                                 onPrevious = { engine.music.previousTrack() },
                                 onPlayPause = { engine.music.togglePlayPause() },
                                 onLike = { engine.music.toggleLike() },
+                                onShowCard = { card -> engine.cards.update { it.show(card) } },
+                                onStoreCard = { card -> engine.cards.update { it.store(card) } },
                                 onOpenMenu = {
                                     engine.brainDemo.value = false
                                     if (rideState.moving) engine.say(STOPPED_ONLY_PHRASE) else menuOpen = true

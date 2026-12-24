@@ -126,7 +126,8 @@ fun rememberMusicMotion(): MusicMotion {
 }
 
 /**
- * Toda la superficie es el botón. [step] son los píxeles que hay que deslizar: un roce del guante no
+ * Toda la superficie es el botón. Deslizar a la izquierda trae el tema siguiente, y a la derecha el
+ * anterior, como al pasar una página. [step] son los píxeles que hay que deslizar: un roce del guante no
  * alcanza, y volver atrás antes de soltar cancela.
  */
 fun Modifier.musicGestures(
@@ -145,7 +146,7 @@ fun Modifier.musicGestures(
             onDragEnd = {
                 val done = abs(moved) >= step
                 motion.release(done, sign(moved))
-                if (done) if (moved > 0) onNext() else onPrevious()
+                if (done) if (moved < 0) onNext() else onPrevious()
             },
             onDragCancel = { motion.release(false, 0f) }
         ) { change, amount ->
@@ -160,7 +161,7 @@ private val IceTop = Color(0xFFE4F7FF)
 private val IceBottom = Color(0xFFA6DFF3)
 
 /** Pasa de 0 a 1 entre [from] y [to], arrancando y frenando suave. */
-private fun ramp(from: Float, to: Float, x: Float): Float {
+internal fun ramp(from: Float, to: Float, x: Float): Float {
     val t = ((x - from) / (to - from)).coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
 }
@@ -172,6 +173,8 @@ private fun ramp(from: Float, to: Float, x: Float): Float {
 fun DrawScope.musicHud(unit: Float, paused: Float, motion: MusicMotion, reach: Float = 34f) {
     val far = abs(motion.pull)
     val side = sign(motion.pull)
+    // Las flechas apuntan a lo que se pide, al revés que el dedo: se tensan con él y salen disparadas.
+    val way = -side
     val leave = motion.leave
     val show = ramp(0.03f, 0.5f, far)
 
@@ -192,10 +195,10 @@ fun DrawScope.musicHud(unit: Float, paused: Float, motion: MusicMotion, reach: F
         // Se enciende de a poco: a plena luz ya se puede soltar.
         val power = arrows * (0.45f + 0.55f * ramp(0.6f, 1f, far))
         val flight = FastOutSlowInEasing.transform((leave / 0.7f).coerceAtMost(1f))
-        val shift = side * (far * reach + flight * reach * 2.2f) * unit
+        val shift = way * reach * (flight * 4.2f - far) * unit
         val length = 30f + 110f * far + 60f * sin(PI.toFloat() * flight)
-        trail(unit, side, shift, length, power)
-        lit(arrowsShape(unit, side, shift), unit, power)
+        trail(unit, way, shift, length, power)
+        lit(arrowsShape(unit, way, shift), unit, power)
     }
 }
 
@@ -236,7 +239,7 @@ private fun DrawScope.trail(unit: Float, side: Float, shift: Float, length: Floa
     for (y in listOf(center.y - half, center.y + half)) drawRect(edge, Offset(left, y - unit), Size(size.width, 2f * unit))
 }
 
-/** Las dos barras de pausa se inclinan hasta formar el triángulo de reproducir. */
+/** Las dos barras de pausa se inclinan hasta formar el triángulo de reproducir, centrado como ellas. */
 private fun DrawScope.playPauseShape(unit: Float, play: Float) = Path().apply {
     fun mix(pause: Float, playing: Float) = (pause + (playing - pause) * play) * unit
     fun piece(left: Float, right: Float, top: Float, bottom: Float) {
@@ -247,13 +250,13 @@ private fun DrawScope.playPauseShape(unit: Float, play: Float) = Path().apply {
         close()
     }
     if (play >= 1f) {
-        moveTo(center.x - 18f * unit, center.y - 29f * unit)
-        lineTo(center.x + 30f * unit, center.y)
-        lineTo(center.x - 18f * unit, center.y + 29f * unit)
+        moveTo(center.x - 24f * unit, center.y - 28f * unit)
+        lineTo(center.x + 24f * unit, center.y)
+        lineTo(center.x - 24f * unit, center.y + 28f * unit)
         close()
     } else {
-        piece(mix(-23f, -18f), mix(-7f, 6f), mix(28f, 29f), mix(28f, 14.5f))
-        piece(mix(7f, 6f), mix(23f, 30f), mix(28f, 14.5f), mix(28f, 0f))
+        piece(mix(-23f, -24f), mix(-7f, 0f), 28f * unit, mix(28f, 14f))
+        piece(mix(7f, 0f), mix(23f, 24f), mix(28f, 14f), mix(28f, 0f))
     }
 }
 
