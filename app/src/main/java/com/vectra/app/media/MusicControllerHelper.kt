@@ -95,8 +95,11 @@ sealed interface MusicActionResult {
  *    Spotify (100% en segundo plano, retoma el último tema en bandeja).
  * 3. Nivel 3: Conexión en segundo plano vía [MediaBrowser] al `MediaBrowserService` de la app
  *    para ejecutar `transportControls.play()` sin abrir UI.
- * 4. Nivel 4 (último recurso si Samsung bloqueó el despertar en segundo plano): abre la app,
- *    dispara `play()` apenas registra su MediaSession y trae Vectra de vuelta al frente.
+ * 4. Nivel 4 (último recurso): si a los 8 segundos no suena nada, abre la app, dispara `play()`
+ *    apenas registra su MediaSession y trae Vectra de vuelta al frente.
+ *
+ * Con la app cerrada (por ejemplo, recién encendido el teléfono), los niveles 2 y 3 alcanzan, pero
+ * tarda varios segundos en despertar: abrirla antes solo tapa la pantalla y la demora más.
  */
 class MusicControllerHelper(context: Context) {
 
@@ -210,7 +213,7 @@ class MusicControllerHelper(context: Context) {
         }
         val controller = findPreferredController()
         if (controller != null) {
-            Log.i(TAG, "Nivel 4 (retry): transportControls.play() enviado a ${controller.packageName}.")
+            Log.i(TAG, "Reintento: transportControls.play() enviado a ${controller.packageName}.")
             controller.transportControls.play()
         } else {
             findFirstInstalledMusicPackage()?.let { sendExplicitMediaButtonPlay(it) }
@@ -219,11 +222,18 @@ class MusicControllerHelper(context: Context) {
     }
 
     private val finalReturnToFrontRunnable = Runnable {
-        val returnToFront = shouldReturnVectraToFront
-        cancelPendingColdStart()
-        if (returnToFront) {
+        // Vectra vuelve aunque todavía no suene; el pedido sigue en pie hasta que la app despierte.
+        if (shouldReturnVectraToFront) {
+            shouldReturnVectraToFront = false
             bringVectraToFront()
         }
+        mainHandler.postDelayed(giveUpRunnable, GIVE_UP_DELAY_MS)
+        updatePlayingState()
+    }
+
+    private val giveUpRunnable = Runnable {
+        if (waitingForColdStartPlay) Log.w(TAG, "La app de música no arrancó.")
+        cancelPendingColdStart()
         updatePlayingState()
     }
 
@@ -355,8 +365,9 @@ class MusicControllerHelper(context: Context) {
             )
         }
 
-        // Programamos Nivel 3 (MediaBrowser en segundo plano a 900 ms) y Nivel 4 (último recurso a 2.1 s)
+        // Mientras la app despierta se insiste sin abrirla; el nivel 4 es el último recurso.
         mainHandler.postDelayed(level3MediaBrowserRunnable, LEVEL3_MEDIABROWSER_DELAY_MS)
+        for (delay in BACKGROUND_RETRY_DELAYS_MS) mainHandler.postDelayed(coldStartPlayRetryRunnable, delay)
         mainHandler.postDelayed(level4ForegroundFallbackRunnable, LEVEL4_FALLBACK_DELAY_MS)
         schedulePlaybackRecheck()
 
@@ -541,7 +552,7 @@ class MusicControllerHelper(context: Context) {
     }
 
     /**
-     * Nivel 4 (último recurso si Samsung bloqueó el arranque en segundo plano):
+     * Nivel 4 (último recurso si no despertó en segundo plano):
      * abre brevemente la app de música para despertar su proceso, envía play() en cuanto
      * aparece su MediaSession y trae Vectra automáticamente de vuelta al frente.
      */
@@ -858,6 +869,7 @@ class MusicControllerHelper(context: Context) {
         mainHandler.removeCallbacks(level4ForegroundFallbackRunnable)
         mainHandler.removeCallbacks(coldStartPlayRetryRunnable)
         mainHandler.removeCallbacks(finalReturnToFrontRunnable)
+        mainHandler.removeCallbacks(giveUpRunnable)
         disconnectMediaBrowser()
     }
 
@@ -921,7 +933,10 @@ class MusicControllerHelper(context: Context) {
         private const val READ_SETTLE_MS = 40L
         private const val PLAYBACK_RECHECK_DELAY_MS = 2_400L
         private const val LEVEL3_MEDIABROWSER_DELAY_MS = 900L
-        private const val LEVEL4_FALLBACK_DELAY_MS = 2_100L
+        private val BACKGROUND_RETRY_DELAYS_MS = longArrayOf(3_000L, 5_500L)
+        /** Cerrada, YouTube Music tardó entre 2,5 y 5 segundos en sonar en el teléfono de prueba. */
+        private const val LEVEL4_FALLBACK_DELAY_MS = 8_000L
+        private const val GIVE_UP_DELAY_MS = 6_000L
 
         private val COLD_START_PRIORITY_PACKAGES: List<String> = listOf(
             "com.google.android.apps.youtube.music",
